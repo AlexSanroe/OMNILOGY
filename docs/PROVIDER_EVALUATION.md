@@ -4,10 +4,11 @@
 Provider terms and limits change without notice. Re-check before launch and at
 least monthly while operating on free plans.
 
-The reference stack is **Streamlit Community Cloud + Neon Free + Cloudflare R2
-Free + Brevo Free + GitHub**. Nothing in this repository purchases a paid plan.
-Several account-creation, payment-method and email-deliverability steps can only
-be confirmed by the operator; they are listed as unverified below.
+The reference stack is **Streamlit Community Cloud + Neon Free + Supabase
+Storage Free + Brevo Free + GitHub**. Nothing in this repository purchases a
+paid plan. Several account-creation, payment-method and email-deliverability
+steps can only be confirmed by the operator; they are listed as unverified
+below.
 
 ## 1. Summary
 
@@ -15,7 +16,7 @@ be confirmed by the operator; they are listed as unverified below.
 |----------|------|---------------------|---------------------|
 | Streamlit Community Cloud | App hosting | Public app, shared CPU/memory, 12-hour idle hibernation | Viable for a small public app; resource and availability limits |
 | Neon | PostgreSQL | 1 GB/project, 100 CU-hours/project/month, 5 GB egress/project/month | Viable for metadata-heavy OMNILOGY; scale-to-zero and quota suspension |
-| Cloudflare R2 | Private uploads + backups | 10 GB-month Standard storage, 1M Class A, 10M Class B, free egress | Viable if buckets stay private and below 10 GB |
+| Supabase Storage | Private uploads + backups | 1 GB file storage, 50 MB maximum file, 5 GB egress + 5 GB cached egress | Viable only with a strict application ceiling and small per-file backups |
 | Brevo | SMTP verification/reset | 300 email sends/day | Viable for small registration volume; daily cap and deliverability risk |
 | GitHub | Source/CI/optional backup | Public-repository standard Actions runners free; private plans include compute | Viable; use a public repository or monitor private compute |
 
@@ -58,7 +59,7 @@ Verified facts:
 Implications for OMNILOGY:
 
 - The app must be designed for an ephemeral filesystem and a cold start. This is
-  why PostgreSQL and R2 are mandatory in production.
+  why PostgreSQL and Supabase Storage are mandatory in production.
 - The platform's disabled XSRF setting and US log/telemetry location are
   residual risks that OMNILOGY cannot change on the free tier.
 - Hibernation means the first visitor after 12 hours waits for a wake; this is a
@@ -111,44 +112,58 @@ Implications:
 - No scheduled provider backups on Free; the optional GitHub Actions backup or a
   manual operator routine is required.
 
-## 4. Cloudflare R2 Free (private object storage)
+## 4. Supabase Storage Free (private object storage)
 
 Sources:
 
-- <https://developers.cloudflare.com/r2/pricing/>
-- <https://developers.cloudflare.com/r2/platform/limits/>
-- <https://developers.cloudflare.com/r2/get-started/>
+- <https://supabase.com/pricing>
+- <https://supabase.com/docs/guides/storage/uploads/file-limits>
+- <https://supabase.com/docs/guides/storage/s3/authentication>
+- <https://supabase.com/docs/guides/storage/s3/compatibility>
 
-Verified facts (pricing page updated 2026-12-08):
+Verified facts (checked 2026-12-09):
 
 | Free allowance | Amount |
 |----------------|--------|
-| Standard storage | 10 GB-month per month |
-| Class A operations (writes/lists) | 1 million requests/month |
-| Class B operations (reads/heads) | 10 million requests/month |
-| Egress to the internet | Free |
-| Buckets | First 100,000 included |
-| Object size | Up to 5 TiB per object; 5 GiB single-part upload |
+| File storage | 1 GB per project |
+| Maximum file size | 50 MB (global limit; bucket limits cannot exceed it) |
+| Egress | 5 GB uncached + 5 GB cached per month |
+| Active projects | 2 |
+| Project pausing | After 1 week of inactivity |
+| Database (not used by OMNILOGY) | 500 MB |
+| S3 protocol | S3v4 signatures, path-style addressing, S3 access keys |
 
-The free tier applies to **Standard** storage only, not Infrequent Access.
-Storage is billed as an average of peak daily usage over the month. R2 Standard
-pricing is changing for new subscriptions on 2027-01-01, but the free allowance
-remains the relevant zero-budget limit. R2 must be enabled on a Cloudflare
-account; the current dashboard may require a payment method even for the free
-allowance. Check before signing up, and do not enable a paid plan.
+The S3 protocol is enabled in the project's Storage settings. Generated S3
+access keys provide **full access to all buckets in the project and bypass
+row-level security**. They are intended for server-side use only and are not
+the same as the project `service_role` or `anon` JWT keys. Supabase's S3
+protocol does not currently implement S3 versioning semantics; deleted objects
+are permanent unless provider-side versioning is enabled through another
+interface.
 
 Implications:
 
-- OMNILOGY never enables public access, public custom domains or public ACLs.
-  Uploads and backups consume the same 10 GB Standard allowance; plan retention
-  and file sizes accordingly.
-- At 50 MB per upload, 10 GB is roughly 200 maximum-size files, fewer once
-  backups and versions are included. This is the tightest storage limit in the
-  stack.
-- The backup bucket is separate but shares the account's R2 free allowance.
+- OMNILOGY never enables public bucket policies, public URLs, custom domains or
+  public ACLs. Uploads and backups share the same 1 GB project allowance.
+- The free **50 MB per-file** limit is the tightest constraint. A single
+  research upload is capped at 50 MB by OMNILOGY, but a complete backup archive
+  containing the database and all files can exceed 50 MB. Keep archives below
+  the provider limit or accept that the remote upload will fail while the local
+  archive remains.
+- OMNILOGY enforces an **800 MB application ceiling** across the uploads bucket
+  plus the backup bucket. It warns at 80%, refuses new research uploads above
+  the ceiling, never deletes research and never upgrades billing. This leaves
+  headroom below the 1 GB provider limit.
+- Keeping five 100 MB backups would consume most of the allowance. Use a
+  deliberate remote retention/lifecycle policy; the application trims local
+  copies but does not silently delete remote archives.
+- Free projects pause after a week without activity. A scheduled or manual
+  backup routine must account for a paused project; reactivate it and verify
+  access before relying on the archive.
 - The upload path is tested against an in-process S3-compatible server
-  (`moto`), not against a real R2 account. Endpoint, token scope and private
-  bucket policy must be verified during the first real deployment.
+  (`moto`), not against the live Supabase project. Endpoint, region, S3 key
+  scope, path-style requests, private-bucket enforcement and the 50 MB limit
+  must be verified during the first credentialed deployment.
 
 ## 5. Brevo Free (SMTP)
 
@@ -220,9 +235,9 @@ tested in this environment:
    behavior.
 2. Actual Neon project creation, pooled connection string, region, TLS
    handshake, quota behavior and latency from Community Cloud.
-3. Actual Cloudflare R2 bucket creation, API-token scope, private-bucket
-   enforcement, CORS/egress behavior and upload/download through the real S3
-   endpoint.
+3. Actual Supabase project creation, S3 key generation/scope, private-bucket
+   enforcement, path-style compatibility, the 50 MB file limit and
+   upload/download/backup through the real S3 endpoint.
 4. Actual Brevo sender/domain verification, SMTP authentication, inbox
    placement and daily-limit behavior.
 5. Whether Streamlit Community Cloud exposes a trustworthy client IP header for
@@ -241,7 +256,8 @@ or daily backups. It is not a high-availability or large-scale public launch
 platform. Before inviting the public:
 
 - verify every provider account and limit in this document;
-- keep R2 usage below 10 GB and Neon storage below 1 GB;
+- keep Supabase Storage below the application's 800 MB ceiling (uploads plus
+  backups) and Neon storage below 1 GB;
 - run the first real deployment verification checklist in
   [DEPLOYMENT.md](DEPLOYMENT.md);
 - test email delivery and the restore drill;

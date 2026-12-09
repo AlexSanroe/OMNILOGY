@@ -2,7 +2,7 @@
 
 ## 1. Commands and recorded results
 
-All timings below were recorded on 2026-12-09 on Windows 11 with Python 3.11.9.
+All timings below were recorded on 2026-12-10 on Windows 11 with Python 3.11.9.
 
 ### Local suite (SQLite)
 
@@ -14,7 +14,7 @@ $env:PYTHONIOENCODING = "utf-8"
 Recorded result:
 
 ```text
-78 passed, 3 skipped in 48.71s
+83 passed, 3 skipped in 45.17s
 ```
 
 The 3 skips are PostgreSQL-only concurrency tests. They are skipped on SQLite
@@ -33,13 +33,14 @@ whole pytest suite, then removes the server.
 Recorded result:
 
 ```text
-81 passed in 174.50s (0:02:54)
+86 passed in 153.47s (0:02:33)
 ```
 
 This includes Alembic creation of the production schema, auth/token/rate-limit
-tests, R2 adapter tests, the logical backup tests, multi-user isolation and the
-three concurrency tests. The run completes without warnings; the earlier
-Alembic `path_separator` deprecation notice was fixed.
+tests, S3-compatible adapter and storage-ceiling tests, the logical backup
+tests, multi-user isolation and the three concurrency tests. The run completes
+without warnings; the earlier Alembic `path_separator` deprecation notice was
+fixed.
 
 ### PostgreSQL backup + restore drill
 
@@ -115,7 +116,7 @@ container and runs compile/Ruff checks. It is committed configuration; it has
 no public deployment exists. Do not cite a green CI badge until it actually
 runs.
 
-## 2. Test groups (81 total)
+## 2. Test groups (86 total)
 
 | File | Tests | Focus |
 |------|-------|-------|
@@ -129,9 +130,9 @@ runs.
 | `test_demo_data.py` | 2 | Demo labels/idempotence and removal preserving real records |
 | `test_revisions_assistant_profiles.py` | 5 | Append-only revisions/restore, assistant public-only retrieval, organisations, profiles/statistics, validation |
 | `test_contributions_storage.py` | 9 | Contribution lifecycle/visibility, tag reuse, path/file validation, notifications, local backup archive |
-| `test_r2_storage.py` | 4 | Real S3-compatible round trip via `moto`: private keys/ACL, local temp copy, copy/delete, health probe, document upload/download, traversal and size limits |
+| `test_s3_storage.py` | 7 | Real S3-compatible round trip via `moto`: private keys/ACL, local temp copy, copy/delete, health probe, path-style/checksum client configuration, document upload/download, traversal and size limits, combined uploads-plus-backups 800 MB ceiling rejection preserving existing research, and backup-bucket-only upload |
 | `test_production_backup.py` | 2 | Production JSONL + managed-files archive and manifest; mismatched backup table sets are refused |
-| `test_production_config.py` | 4 | Complete production configuration passes, local defaults fail closed, incomplete R2/SMTP/secret/HTTPS/backup settings are rejected, plaintext database TLS and missing STARTTLS are refused |
+| `test_production_config.py` | 6 | Complete Supabase production configuration passes, local defaults fail closed, incomplete S3/SMTP/secret/HTTPS/backup settings are rejected, plaintext database TLS and missing STARTTLS are refused, HTTPS/separation/quota rules are enforced, service-role JWT keys are rejected as S3 credentials |
 | `test_concurrency.py` | 3 | PostgreSQL-only parallel registration, single-use token race and concurrent login-failure counting |
 
 ## 3. What is covered
@@ -144,7 +145,8 @@ runs.
 - **Security basics:** permission checks in services, private
   repository/contribution/document isolation, assistant and search exclusion of
   private text, path traversal rejection, extension/magic-byte/size validation,
-  R2 private-key/ACL behavior.
+  private S3 keys/ACL behavior, and refusal of writes that would exceed the
+  combined uploads-plus-backups application ceiling.
 - **Data integrity:** document hashing and byte round-trip, extraction,
   replacement/retirement, revision append/restore, fork attribution,
   contribution deletion blocked while documents are linked, soft repository
@@ -166,8 +168,8 @@ runs.
 
 ## 4. What is not covered
 
-- A real Streamlit Community Cloud deployment, real Neon project, real
-  Cloudflare R2 account or real Brevo delivery. Those require operator
+- A real Streamlit Community Cloud deployment, real Neon project, live
+  Supabase Storage project or real Brevo delivery. Those require operator
   credentials and are explicitly **not claimed** as tested.
 - GitHub Actions execution of the provided CI/backup workflows.
 - Real-browser cross-browser automation, visual regression, accessibility
@@ -179,7 +181,8 @@ runs.
 - Scientific correctness of user research, citation verification, ethics
   review or copyright clearance.
 - Multi-region failover, provider outage behavior, Neon quota exhaustion,
-  Community Cloud hibernation, or real R2 lifecycle/versioning behavior.
+  Community Cloud hibernation, real Supabase lifecycle/versioning behavior, or
+  the provider's 50 MB per-object rejection against a live project.
 - Per-IP rate limiting on Community Cloud, because its exposed client-IP
   headers are unverified.
 - Windows filesystem edge cases beyond the tested managed-path checks.

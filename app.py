@@ -148,7 +148,7 @@ except Exception:  # show a safe error without secrets or stack traces
     st.error("Something went wrong while loading this page. The error was logged locally.")
     st.caption("Try refreshing the page. If the problem continues, consult data/logs/omnology.log.")
 
-_storage_label = "Private object storage" if settings.storage_backend == "r2" else "Local managed files"
+_storage_label = "Private object storage" if settings.storage_backend == "s3" else "Local managed files"
 _host_label = "Global research network" if settings.is_production else "Local research network"
 st.markdown(
     f"""

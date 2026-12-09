@@ -2,9 +2,9 @@
 
 ## 1. Scope and honest status
 
-OMNILOGY now has a **production deployment profile** (PostgreSQL, private R2
-storage, HTTPS, email verification, password reset, database-backed limits,
-off-platform backups). That is not the same as a security certification.
+OMNILOGY now has a **production deployment profile** (PostgreSQL, private
+Supabase Storage, HTTPS, email verification, password reset, database-backed
+limits, off-platform backups). That is not the same as a security certification.
 
 - No independent penetration test, SOC 2 audit, ISO certification, load test or
   formal threat-model review has been performed.
@@ -33,11 +33,16 @@ passing. Never put secrets in Git, screenshots, issues or documentation.
   local `.env` for development. `.env`, `.streamlit/secrets.toml` and `data/`
   are git-ignored.
 - PostgreSQL connections use psycopg 3 with TLS (`sslmode=require` by default).
-  R2 uses the S3 API over HTTPS.
-- The app refuses to start when the production profile lacks PostgreSQL, R2
-  credentials, private backup bucket, HTTPS URL, SMTP or a 32+ character secret
-  key. The first-run administrator additionally requires
-  `OMNILOGY_SETUP_TOKEN`.
+  Supabase Storage uses the S3-compatible API over HTTPS with path-style
+  addressing and S3v4 signatures.
+- The app refuses to start when the production profile lacks PostgreSQL,
+  Supabase S3 endpoint/region/access keys/uploads bucket, a separate private
+  backup bucket, HTTPS URL, SMTP or a 32+ character secret key. The first-run
+  administrator additionally requires `OMNILOGY_SETUP_TOKEN`.
+- Supabase Storage S3 access keys bypass row-level security and can access all
+  buckets in the project. Store them only in server-side secrets; never use a
+  `service_role` or `anon` JWT as the S3 credential and never expose these keys
+  to a browser.
 
 Residual platform risks: shared free-tier infrastructure, provider-side
 incidents, US data location, platform log access, dependency compromise and
@@ -159,8 +164,13 @@ File controls:
 - Keys are normalised and checked for traversal. The local backend additionally
   resolves paths and asserts containment under the upload root.
 - SHA-256 digests are stored for integrity checks.
-- R2 objects are written with `CacheControl: private, max-age=0`; no public
-  bucket, public ACL or public object URL is created.
+- Supabase Storage objects are written with `CacheControl: private, max-age=0`;
+  no public bucket, public ACL or public object URL is created.
+- The application checks the combined uploads-plus-backups usage against an
+  800 MB ceiling before writing a new object. The provider free allowance is
+  1 GB, so the application ceiling leaves headroom for metadata and temporary
+  provider objects. Uploads are refused above the ceiling; research is never
+  deleted to make room and billing is never upgraded automatically.
 - Downloads and previews are served by Streamlit after service-level permission
   checks, not by a general-purpose web server.
 - Failed extraction is recorded and displayed; no placeholder text is invented.
@@ -175,27 +185,31 @@ malware or highly sensitive material.
 - Local mode: `data/` contains SQLite, uploads, extracted text, audit records
   and backups. It is not encrypted by OMNILOGY; protection depends on OS
   account security, disk encryption and physical access control.
-- Production: metadata is in Neon PostgreSQL; uploads are in a private R2
-  bucket; backups are in a separate private R2 bucket. OMNILOGY does not add
-  client-side encryption, so it relies on provider transport/storage controls
-  and on keeping buckets private. R2 public access, custom domains and public
-  ACLs must remain disabled.
+- Production: metadata is in Neon PostgreSQL; uploads are in a private Supabase
+  Storage bucket; backups are in a separate private Supabase Storage bucket.
+  OMNILOGY does not add client-side encryption, so it relies on provider
+  transport/storage controls and on keeping buckets private. Public bucket
+  policies, public URLs, custom domains and public ACLs must remain disabled.
 - Production backup archives contain a logical database dump (including
   password hashes, emails and private research) plus every managed file. They
-  are highly sensitive. Keep the backup bucket private, restrict API tokens to
-  the two buckets, rotate credentials, and never attach an archive to a public
-  issue.
+  are highly sensitive. Keep the backup bucket private, rotate the Supabase S3
+  access keys, and never attach an archive to a public issue.
 - Streamlit Cloud's filesystem is ephemeral. Never treat a local file in the
-  production container as durable; PostgreSQL and R2 are the sources of truth.
+  production container as durable; PostgreSQL and Supabase Storage are the
+  sources of truth.
 - Neon Free includes a 6-hour point-in-time restore window (up to 1 GB of
-  changes) and one manual snapshot. R2/provider snapshots do not replace the
-  application's logical backup because they do not cover both stores
+  changes) and one manual snapshot. Supabase/provider snapshots do not replace
+  the application's logical backup because they do not cover both stores
   consistently.
+- Supabase Storage Free caps a single uploaded object at 50 MB and total file
+  storage at 1 GB. The application's 800 MB ceiling is a safety control, not a
+  provider guarantee; keep backup archives below the per-file limit.
 
 ## 7. Monitoring and incident response
 
-- `/settings` shows database latency/dialect/schema, object-storage health and
-  configuration issues to signed-in administrators.
+- `/settings` shows database latency/dialect/schema, object-storage health,
+  uploads-plus-backups capacity and configuration issues to signed-in
+  administrators.
 - Streamlit Cloud logs and provider dashboards are the external monitoring
   surfaces. Free plans have limited retention; export relevant logs promptly.
 - There is no paging/on-call integration, intrusion detection, WAF or central
@@ -205,8 +219,8 @@ malware or highly sensitive material.
 Suggested incident steps:
 
 1. Preserve logs and record UTC time, affected accounts and data categories.
-2. If credentials may be exposed, rotate the database password, R2 keys,
-   SMTP key, setup token and `OMNILOGY_SECRET_KEY`; redeploy.
+2. If credentials may be exposed, rotate the database password, Supabase S3
+   access keys, SMTP key, setup token and `OMNILOGY_SECRET_KEY`; redeploy.
 3. If account compromise is suspected, deactivate the account or change the
    password (which increments `session_version` and revokes sessions).
 4. If the database is corrupted, stop writes, take a provider snapshot and

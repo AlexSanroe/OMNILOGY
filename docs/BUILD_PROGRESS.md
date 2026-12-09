@@ -1,8 +1,9 @@
 # OMNILOGY Build Progress
 
 **Build date:** 2026-12-09  
+**Storage migration verified:** 2026-12-10
 **Status:** 16-module local build complete; production transition implemented and locally
-verified; **not publicly deployed** because real provider accounts/credentials do not exist yet
+verified; **not publicly deployed** because no end-to-end provider deployment has been performed
 **Target:** Windows 11, Python 3.11.9, Streamlit 1.68, SQLite (development) and PostgreSQL 16
 (production), CPU-only, low-memory
 
@@ -23,10 +24,10 @@ operator runbook.
 | Production PostgreSQL layer | Complete: PostgreSQL 16 + psycopg 3, pooled TLS engine, Alembic baseline, `schema_meta` v2 |
 | Central theme and logo | Complete: black/orange design system, original SVG mark, custom sidebar/header |
 | First-run administrator | Complete: no default credentials, password chosen at setup, production setup token |
-| Local files and backups | Complete: managed paths, SHA-256, ZIP database + uploads; production logical JSONL + R2 |
+| Local files and backups | Complete: managed paths, SHA-256, ZIP database + uploads; production logical JSONL + private Supabase Storage |
 | Authentication recovery | Complete: email verification, reset, lockout, rate limits, session revocation, deletion |
-| Private object storage | Complete: local + R2 adapters, private cache headers, health probe |
-| Automated tests | Complete: 81 pytest tests (78 + 3 skipped locally; 81 on PostgreSQL), plus 65 E2E checks |
+| Private object storage | Complete: local + Supabase S3 adapters, private cache headers, health probe, 800 MB ceiling |
+| Automated tests | Complete: 86 pytest tests (83 + 3 skipped locally; 86 on PostgreSQL), plus 65 E2E checks |
 | Documentation | Complete: README, architecture, security, privacy template, deployment, backup/recovery, provider evaluation, testing, this record |
 
 ## 2. Module status
@@ -36,7 +37,7 @@ operator runbook.
 | 1 | Accounts and security | Complete | First-run admin + setup token, register/sign-in, bcrypt cost 12, roles, activation, password change, session timeout/version, email verification, password reset, lockout/rate limits, account deletion, audit log | `test_authentication.py` (6), `test_auth_production.py` (10) |
 | 2 | Research repositories | Complete | Create/edit, visibility, publish/archive, 21 non-technical domains, tags, collaborators, bookmarks, soft delete | `test_repositories_permissions.py` (10) |
 | 3 | Contributions | Complete | 20 evidence types, provenance/sources/rights, review status, private/public, revision-tracked lifecycle | `test_contributions_storage.py` (9) |
-| 4 | Documents | Complete | Allowlisted upload, signature checks, local/R2 storage, SHA-256, local extraction, replace/retire/version | `test_documents_search.py` (6), `test_r2_storage.py` (4) |
+| 4 | Documents | Complete | Allowlisted upload, signature checks, local/private S3 storage, SHA-256, local extraction, replace/retire/version | `test_documents_search.py` (6), `test_s3_storage.py` (7) |
 | 5 | Search and discovery | Complete | Public-only corpus, exact keyword + TF-IDF similarity labels, filters, pagination, disclosed expansion | `test_documents_search.py`; `test_classification_comparison.py` |
 | 6 | Classification | Complete | Transparent keyword evidence, confidence, supporting terms, heuristic disclaimer | `test_classification_comparison.py` (6) |
 | 7 | Comparison | Complete | 2–5 records, shared terms, pairwise lexical similarity, non-equivalence disclaimer | `test_classification_comparison.py` |
@@ -55,9 +56,9 @@ administrator user management, content moderation, backup/download, map visualis
 management.
 
 Production infrastructure (not a new research module): PostgreSQL/Alembic migrations, pooled
-connections, private R2 storage, email delivery, database-backed abuse limits, portable
-backup/restore CLI, production readiness gate, system-health panel, CI/backup workflow
-configuration.
+connections, private Supabase Storage, email delivery, database-backed abuse limits, portable
+backup/restore CLI, 800 MB storage ceiling, production readiness gate, system-health panel,
+CI/backup workflow configuration.
 
 ## 3. Verification performed
 
@@ -73,24 +74,26 @@ $env:PYTHONIOENCODING = "utf-8"
 Recorded results for this build:
 
 ```text
-SQLite/local:   78 passed, 3 skipped in 48.71s
-PostgreSQL 16:  81 passed in 174.50s (0:02:54)
+SQLite/local:   83 passed, 3 skipped in 45.17s
+PostgreSQL 16:  86 passed in 153.47s (0:02:33)
 ```
 
 The 3 SQLite skips are PostgreSQL-only concurrency tests. The suite uses an isolated temporary
 data directory. It covers authentication, email verification/reset, rate limits, account deletion,
 permissions/private isolation, repository lifecycle, documents/extraction, search, classification,
 comparison, revisions, forks, proposals, discussions/moderation, museum media, knowledge graph,
-analytics, demo removal, profiles/organisations, backups, notifications, storage safety, R2
-adapters, production configuration and assistant retrieval.
+analytics, demo removal, profiles/organisations, backups, notifications, storage safety,
+S3-compatible adapters, storage-ceiling enforcement, production configuration and assistant
+retrieval.
 
 Additional production evidence:
 
 - `scripts/run_postgres_suite.py`: full suite against a real temporary PostgreSQL 16 server.
 - `scripts/verify_backup_restore.py`: production backup restored into a separate empty database,
   document bytes/SHA-256 matched, second restore refused. Result: `BACKUP_RESTORE_OK`.
-- `test_r2_storage.py`: private object round trip, local temp copy, copy/delete, health probe and
-  traversal/size limits against an in-process S3-compatible server.
+- `test_s3_storage.py`: private object round trip, local temp copy, copy/delete, health probe,
+  traversal/size limits, combined uploads-plus-backups ceiling enforcement and backup-bucket
+  isolation against an in-process S3-compatible server.
 - `test_concurrency.py`: parallel registration, exactly one successful token use, concurrent
   failure counting on PostgreSQL.
 
@@ -222,7 +225,7 @@ Production-transition issues found and fixed:
 - The production readiness gate ran after database initialisation; it now runs before it, so an
   incomplete deployment cannot touch/migrate the database.
 - The Settings/footer copy still described a local-only filesystem in production; it now reflects
-  PostgreSQL/R2 and global/local mode.
+  PostgreSQL/Supabase Storage and global/local mode.
 - Restore only checked for existing users; it now refuses any non-empty application table and
   validates the manifest file count before writing rows.
 - Added CLI path bootstrapping so `python scripts/restore_backup.py` works from the repository
@@ -239,18 +242,20 @@ Production-transition issues found and fixed:
   removed during validation.
 - Because accounts already exist, the local app opens the sign-in/landing flow rather than first-run
   setup. A fresh empty database still shows first-run setup.
-- No production Neon/R2 store has been created.
+- No production Neon database or Supabase Storage object has been created by the application; the
+  operator has created an empty Supabase project for later credentialed verification.
 
 ## 6. Honest limitations
 
-1. No public deployment exists yet: real Streamlit Cloud, Neon, R2 and Brevo accounts/credentials
-   are absent. The app is not publicly available.
+1. No public deployment exists yet: real Streamlit Cloud, Neon and Brevo accounts/credentials are
+   absent, and no live Supabase Storage integration test has run. The app is not publicly
+   available.
 2. No independent penetration test, load test, cross-browser automation, accessibility
    certification, SOC 2/ISO audit or uptime measurement. The E2E probe uses Streamlit's harness,
    not a real browser.
 3. Free-tier availability is bounded by Streamlit hibernation/resource limits, Neon scale-to-zero
-   and quotas, R2's 10 GB storage allowance and Brevo's 300/day email cap. No SLA on the free
-   plans.
+   and quotas, Supabase Storage's 1 GB/50 MB-per-file allowance and Brevo's 300/day email cap. No
+   SLA on the free plans.
 4. Per-IP auth limits depend on a trustworthy proxy header; Streamlit Community Cloud's exposed
    client IP is unverified. Per-account limits are reliable.
 5. No OCR, antivirus scanning, client-side encryption, encrypted backup archives, 2FA, SSO or
@@ -278,21 +283,21 @@ Implemented and locally verified:
 
 | Area | Delivered | Evidence |
 |------|-----------|----------|
-| PostgreSQL | psycopg 3, pooled TLS engine, health check, Alembic baseline under a transaction-scoped advisory lock, schema v2 | 81 tests on real PostgreSQL 16; 32 application tables + `alembic_version` |
+| PostgreSQL | psycopg 3, pooled TLS engine, health check, Alembic baseline under a transaction-scoped advisory lock, schema v2 | 86 tests on real PostgreSQL 16; 32 application tables + `alembic_version` |
 | Authentication | Email verification, password reset, hashed single-use tokens with row locks, session versioning, lockout and DB-backed limits, setup-token first-run gate | `test_auth_production.py` (10), `test_concurrency.py` (3) |
 | Account lifecycle | Password-verified deletion, anonymisation, research retention, last-admin protection | `test_auth_production.py` |
-| Storage | Local + private R2 backends, path/size validation, temp-file downloads, private cache headers, health probe | `test_r2_storage.py` (4) |
+| Storage | Local + private Supabase S3 backends, path-style addressing, checksum compatibility, path/size validation, temp-file downloads, private cache headers, health probe, 800 MB uploads-plus-backups ceiling | `test_s3_storage.py` (7) |
 | Email | SMTP/STARTTLS delivery, console transport only for local/test, production refusal of console | Auth tests mock delivery; no real provider delivery claimed |
-| Backups | Production JSONL + uploads ZIP, manifest, private R2 backup upload, empty-database restore CLI, sequence reset, non-empty/file-count protection | `verify_backup_restore.py` → `BACKUP_RESTORE_OK`; `test_production_backup.py` |
-| Deployment guard | Production refuses to start without PostgreSQL, TLS, R2, HTTPS, SMTP/STARTTLS, secret key, backup bucket; first run requires setup token | `test_production_config.py` (4) |
+| Backups | Production JSONL + uploads ZIP, manifest, private Supabase S3 backup upload, empty-database restore CLI, sequence reset, non-empty/file-count protection | `verify_backup_restore.py` → `BACKUP_RESTORE_OK`; `test_production_backup.py` |
+| Deployment guard | Production refuses to start without PostgreSQL, TLS, Supabase S3 credentials/buckets, HTTPS, SMTP/STARTTLS, secret key and a separate backup bucket; first run requires setup token | `test_production_config.py` (6) |
 | Operations UI | Verification status, deletion, backup text, database/storage health, configuration warnings | E2E/settings smoke; `views/settings.py` |
 | Docs/config | `.env.example`, deployment, backup/recovery, privacy template, provider evaluation, CI/backup workflows | This documentation set |
-| Zero-budget providers | Streamlit Community Cloud, Neon Free, R2 Free, Brevo Free limits checked against current public docs | [PROVIDER_EVALUATION.md](PROVIDER_EVALUATION.md) |
+| Zero-budget providers | Streamlit Community Cloud, Neon Free, Supabase Storage Free, Brevo Free limits checked against current public docs | [PROVIDER_EVALUATION.md](PROVIDER_EVALUATION.md) |
 
 Not delivered / not claimed:
 
 - A public URL or a live provider deployment.
-- Real cloud email delivery, real R2 integration or real Neon connection.
+- Real cloud email delivery, live Supabase Storage integration or real Neon connection.
 - GitHub Actions execution of CI/backup workflows.
 - Paid upgrades, custom domains, SLAs or provider support.
 - Legal review of the privacy template or terms of service.

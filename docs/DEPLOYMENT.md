@@ -4,7 +4,7 @@ This is the zero-budget reference deployment:
 
 - **Streamlit Community Cloud** — public app hosting
 - **Neon Free** — PostgreSQL
-- **Cloudflare R2 Free** — private uploads and private backups
+- **Supabase Storage Free** — private uploads and private backups over its S3-compatible API
 - **Brevo Free** — SMTP verification and password-reset email
 - **GitHub** — source, CI and optional scheduled backup
 
@@ -21,9 +21,11 @@ their sources, and [SECURITY.md](SECURITY.md) before exposing real user data.
 1. A GitHub account with admin rights to the OMNILOGY repository.
 2. A Streamlit Community Cloud account connected to GitHub.
 3. A Neon account. The Free plan needs no payment method.
-4. A Cloudflare account with R2 enabled. Check the current R2 signup flow and
-   any payment-method requirement shown to your account; do not enter a paid
-   plan without explicit approval.
+4. A Supabase account with a Free project. The Free plan needs no payment
+   method. Create the project in a region appropriate for the operator and
+   users; record the region in the privacy notice. The S3 protocol and its
+   access keys are configured in the Storage settings. Do not enter a paid plan
+   without explicit approval.
 5. A Brevo account with a verified sender (and ideally an authenticated domain).
 6. A password manager and an offline place for the setup token and recovery
    codes.
@@ -63,29 +65,55 @@ scale-to-zero after 5 minutes, a 6-hour restore window (up to 1 GB of changes)
 and one manual snapshot. A suspended project must be upgraded or wait for the
 next billing period; OMNILOGY cannot bypass that.
 
-## 2. Create the private R2 buckets
+## 2. Create the private Supabase Storage buckets
 
-Create **two private buckets**, for example:
+Create a Supabase project and keep the database unused by OMNILOGY (the app
+continues to use Neon for PostgreSQL). Create **two private buckets**, for
+example:
 
 - `omnology-uploads` — research files, avatars, museum media;
 - `omnology-backups` — logical backup ZIPs.
 
 Requirements:
 
-- Keep public access disabled. Do not enable an `r2.dev` public URL and do not
-  attach a public custom domain to either bucket.
-- Create an R2 API token with **Object Read & Write**, restricted to these two
-  buckets. Do not use a global Account API token.
-- Record the Access Key ID, Secret Access Key and the S3 endpoint
-  `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`.
-- Configure a lifecycle/retention rule on the backup bucket after agreeing the
-  operator's retention policy. The application also trims its local copies.
-- Optional but recommended: enable bucket versioning or provider-side
-  protection if available on the current free plan.
+- Keep both buckets **private**. Do not create public bucket policies, public
+  URLs or a public custom domain for either bucket.
+- In **Storage → S3 Configuration**, enable the S3 protocol and generate a pair
+  of **S3 access keys**. Copy the endpoint and region shown on that page.
+- Use the Storage S3 access keys, **not** the project `service_role` or `anon`
+  JWT keys. S3 access keys bypass row-level security and must stay server-side
+  only; never put them in client code, screenshots, logs, chat or Git.
+- The Supabase S3 endpoint is normally:
 
-The application writes `CacheControl: private, max-age=0` and never creates a
-public ACL or public URL. Downloads are proxied through permission-checked
-Streamlit code.
+  ```text
+  https://<PROJECT_REF>.storage.supabase.co/storage/v1/s3
+  ```
+
+  The older `https://<PROJECT_REF>.supabase.co/storage/v1/s3` form also works,
+  but the storage-specific hostname is preferred for uploads. Use the exact
+  region shown in the dashboard.
+- Set a bucket-level file-size limit at or below the Free plan's **50 MB
+  per-file** limit. OMNILOGY's own per-file upload limit defaults to 50 MB, but
+  a complete backup archive can exceed 50 MB; keep archives below the provider
+  limit or use a larger paid plan only with explicit approval.
+- Configure a lifecycle/retention rule or manual deletion routine for the backup
+  bucket. The application trims local copies but does not silently delete
+  remote backups.
+- Optional but recommended: enable provider-side object versioning where the
+  plan supports it. Supabase's S3 protocol does not implement S3 versioning
+  semantics, so versioning must be configured through the provider controls.
+
+The app uses **path-style** S3 addressing and the S3v4 signature, writes
+`CacheControl: private, max-age=0`, and never creates a public ACL or public
+URL. Downloads are proxied through permission-checked Streamlit code.
+
+Supabase Storage Free includes **1 GB of file storage**, a **50 MB maximum file
+size** and **5 GB egress** (plus 5 GB cached egress). To stay well inside the
+free allowance, OMNILOGY enforces an **800 MB application ceiling** across both
+buckets (`OMNILOGY_STORAGE_QUOTA_MB=800`). At 80% the administrator sees a
+warning; when the next upload would exceed 800 MB, the upload is refused. The
+app never deletes research to make room and never upgrades billing
+automatically.
 
 ## 3. Configure Brevo SMTP
 
@@ -135,7 +163,7 @@ Before pushing, confirm the working tree contains no runtime data or secrets:
 
 ```powershell
 git status --short
-git grep -n -I -E "postgresql://|r2.cloudflarestorage|SMTP_PASSWORD|SECRET_KEY=" -- ':!*.example' ':!docs/*'
+git grep -n -I -E "postgresql://|storage\.supabase\.co|SMTP_PASSWORD|SECRET_KEY=" -- ':!*.example' ':!docs/*'
 ```
 
 The ignore rules cover `.env`, `.streamlit/secrets.toml`, `data/**`,
@@ -167,14 +195,15 @@ OMNILOGY_PUBLIC_BASE_URL = "https://YOUR-APP.streamlit.app"
 OMNILOGY_SECRET_KEY = "REPLACE_WITH_48_RANDOM_CHARACTERS"
 OMNILOGY_SETUP_TOKEN = "REPLACE_WITH_A_ONE_OFF_SETUP_TOKEN"
 
-OMNILOGY_STORAGE_BACKEND = "r2"
-OMNILOGY_R2_ACCOUNT_ID = "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID"
-OMNILOGY_R2_ACCESS_KEY_ID = "REPLACE_WITH_R2_ACCESS_KEY_ID"
-OMNILOGY_R2_SECRET_ACCESS_KEY = "REPLACE_WITH_R2_SECRET_ACCESS_KEY"
-OMNILOGY_R2_BUCKET = "omnology-uploads"
-OMNILOGY_R2_ENDPOINT = "https://REPLACE_WITH_ACCOUNT_ID.r2.cloudflarestorage.com"
-OMNILOGY_R2_REGION = "auto"
-OMNILOGY_BACKUP_R2_BUCKET = "omnology-backups"
+OMNILOGY_STORAGE_BACKEND = "s3"
+OMNILOGY_S3_ENDPOINT_URL = "https://YOUR_PROJECT_REF.storage.supabase.co/storage/v1/s3"
+OMNILOGY_S3_REGION = "YOUR_SUPABASE_PROJECT_REGION"
+OMNILOGY_S3_ACCESS_KEY_ID = "REPLACE_WITH_SUPABASE_S3_ACCESS_KEY_ID"
+OMNILOGY_S3_SECRET_ACCESS_KEY = "REPLACE_WITH_SUPABASE_S3_SECRET_ACCESS_KEY"
+OMNILOGY_S3_UPLOAD_BUCKET = "omnology-uploads"
+OMNILOGY_BACKUP_S3_BUCKET = "omnology-backups"
+OMNILOGY_STORAGE_QUOTA_MB = "800"
+OMNILOGY_STORAGE_WARNING_PERCENT = "80"
 
 OMNILOGY_EMAIL_TRANSPORT = "smtp"
 OMNILOGY_REQUIRE_EMAIL_VERIFICATION = "true"
@@ -223,7 +252,8 @@ Perform all of these before announcing the URL:
 
 - [ ] Production readiness panel shows no configuration issues.
 - [ ] System health shows PostgreSQL online and the expected latency/schema.
-- [ ] Object storage health shows `r2`.
+- [ ] Object storage health shows `s3`.
+- [ ] The Settings capacity panel reports uploads plus backups against the 800 MB ceiling.
 - [ ] Register a normal test account; it cannot sign in before verification.
 - [ ] The verification email arrives (check spam), the link works once, and the
       second use is rejected.
@@ -256,8 +286,14 @@ See [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md). The minimum launch policy:
 - remember that Neon Free's own restore window is only 6 hours.
 
 The optional GitHub Actions workflow `.github/workflows/backup.yml` runs the
-same backup code outside Streamlit. Configure its repository secrets and run it
-manually first; only add a `schedule:` after the manual run is verified.
+same backup code outside Streamlit. Configure repository secrets
+`OMNILOGY_DATABASE_URL`, `OMNILOGY_S3_ENDPOINT_URL`, `OMNILOGY_S3_REGION`,
+`OMNILOGY_S3_ACCESS_KEY_ID`, `OMNILOGY_S3_SECRET_ACCESS_KEY`,
+`OMNILOGY_S3_UPLOAD_BUCKET`, `OMNILOGY_BACKUP_S3_BUCKET`,
+`OMNILOGY_SECRET_KEY`, `OMNILOGY_PUBLIC_BASE_URL`, `OMNILOGY_SMTP_HOST`,
+`OMNILOGY_SMTP_USERNAME`, `OMNILOGY_SMTP_PASSWORD`, `OMNILOGY_SMTP_SENDER` and
+`OMNILOGY_SETUP_TOKEN`; run it manually first. Only add a `schedule:` after the
+manual run is verified.
 
 ## 10. Updating and rolling back
 
@@ -278,7 +314,9 @@ manually first; only add a `schedule:` after the manual run is verified.
 | “Research database is temporarily unavailable” | Neon project suspended/quota exhausted, bad pooled URL, or TLS mode; check Neon console and logs |
 | First request is slow | Neon Free scale-to-zero cold start |
 | No verification email | Brevo sender/domain not verified, SMTP key wrong, daily 300 limit reached, or spam filtering |
-| R2 health fails | Wrong endpoint/account ID, token lacks object read/write, bucket not private/exists, or network egress limit |
+| Supabase Storage health fails | Wrong S3 endpoint/region, revoked S3 access keys, bucket not private/exists, path-style request blocked, or the project is paused/over quota |
+| Upload refused by storage ceiling | The 800 MB application ceiling includes private backups; remove disposable backup objects under the retention policy or lower usage. Do not upgrade billing without approval |
+| Backup fails with provider file-size limit | Supabase Storage Free caps a single file at 50 MB; the logical archive is too large. Free space, keep archives below 50 MB, or obtain approval for a paid plan |
 | Backup fails with export limit | Archive exceeds `OMNILOGY_MAX_EXPORT_MB`; reduce files or use provider snapshots plus a larger limit |
 | “Oh no” / app restarts | Community Cloud resource limit (approx. 2.7 GB memory); reduce upload/search/export sizes and reboot |
 | Sleeping app page | Community Cloud hibernates after 12 hours without traffic; any viewer can wake it |
@@ -292,8 +330,11 @@ Before launch:
 - disable paid upgrades and spending where the provider allows it;
 - set Neon usage alerts where available (paid-plan feature; monitor manually on
   Free);
-- watch R2 storage/operations and the Neon compute/storage graphs;
-- keep uploads and exports bounded;
+- watch Supabase Storage file storage/egress and the Neon compute/storage graphs;
+- keep uploads, backups and exports bounded; the application ceiling is 800 MB
+  across the uploads and backup buckets;
+- verify the project is not paused for inactivity before relying on the backup
+  workflow;
 - do not add paid services without explicit operator approval.
 
 Free-tier facts and current sources are recorded in

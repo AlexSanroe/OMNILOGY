@@ -6,12 +6,12 @@ configurations:
 | Mode | Database | Managed files | Intended use |
 |------|----------|---------------|--------------|
 | Local (`OMNILOGY_ENV=local`) | SQLite | `data/uploads` | Development, tests, offline research |
-| Production (`OMNILOGY_ENV=production`) | PostgreSQL (Neon) | Private Cloudflare R2 | Multi-user public research platform |
+| Production (`OMNILOGY_ENV=production`) | PostgreSQL (Neon) | Private Supabase Storage | Multi-user public research platform |
 
-Production startup is **fail-closed**: if PostgreSQL, R2, HTTPS public URL, SMTP,
-secret key or the backup bucket is missing, `app.py` displays the configuration
-problems and stops before initialising the database. A deployment therefore
-cannot silently run with local-only defaults.
+Production startup is **fail-closed**: if PostgreSQL, Supabase Storage's S3 endpoint and credentials,
+HTTPS public URL, SMTP, secret key or the separate backup bucket is missing, `app.py` displays the
+configuration problems and stops before initialising the database. A deployment therefore cannot
+silently run with local-only defaults.
 
 ## 1. Deployment topology
 
@@ -31,7 +31,7 @@ cannot silently run with local-only defaults.
                                │             │
                      TLS, pooled│             │ TLS, S3 API
                                ▼             ▼
-                    Neon PostgreSQL     Cloudflare R2
+                    Neon PostgreSQL     Supabase Storage
                     (metadata, users,   (private uploads +
                      audit, revisions)   private backups)
                                ▲
@@ -41,9 +41,9 @@ cannot silently run with local-only defaults.
 ```
 
 Backups can also be produced by a GitHub Actions workflow that uses the same
-settings and writes to the separate private R2 backup bucket. Streamlit
-Community Cloud itself is an ephemeral container; PostgreSQL and R2 are the
-durable stores.
+settings and writes to the separate private Supabase Storage backup bucket.
+Streamlit Community Cloud itself is an ephemeral container; PostgreSQL and
+Supabase Storage are the durable stores.
 
 ## 2. Request lifecycle
 
@@ -194,14 +194,29 @@ failure. Services raise `ValidationError` for user-facing rule violations.
 | Backend | Use | Behaviour |
 |---------|-----|-----------|
 | `LocalStorageBackend` | Local development/tests | Files under `data/uploads`, atomic temp-file replace, path containment checks |
-| `R2StorageBackend` | Production | Private S3-compatible Cloudflare R2 objects, private cache control, SHA-256 metadata |
+| `S3StorageBackend` | Production | Private Supabase Storage objects over the S3-compatible API, path-style addressing, private cache control, SHA-256 metadata |
 
 Both backends address files by a validated relative POSIX key. No public object
 URL or public ACL is created. Every download passes through OMNILOGY
-permission checks. The R2 backend downloads one object to a private temporary
+permission checks. The S3 backend downloads one object to a private temporary
 file for operations that need a local path and removes it afterwards.
 `storage_health()` performs a real private write/read/delete probe for the
 Settings system-health panel.
+
+The S3 backend is restricted to the two configured private buckets
+(`OMNILOGY_S3_UPLOAD_BUCKET` and `OMNILOGY_BACKUP_S3_BUCKET`). The application
+never accepts a bucket name from a user, never creates public URLs and never
+uses a Supabase `service_role` or `anon` JWT as an S3 credential.
+
+**Storage ceiling.** Supabase Storage Free includes 1 GB of file storage, and
+all objects in both buckets count against the same project allowance. OMNILOGY
+applies a stricter **800 MB application ceiling** (`OMNILOGY_STORAGE_QUOTA_MB`)
+covering the uploads bucket plus the backup bucket. Before a research upload or
+repository copy is written, the backend performs a best-effort listing of both
+buckets and rejects the write if it would exceed the ceiling. Administrators are
+warned in Settings at the configured percentage (80% by default). The safeguard
+never deletes research, never silently removes remote backups and never upgrades
+a provider plan.
 
 ## 8. Document pipeline
 
@@ -211,7 +226,8 @@ Settings system-health panel.
 4. Generate a random stored name under `<repo-uuid>/<year>/<month>/`.
 5. Normalise and validate the key; the local backend also asserts containment
    inside the upload root (path traversal defence).
-6. Write bytes through the configured backend, calculate SHA-256, create a
+6. Check the 800 MB application ceiling across the uploads and backup buckets,
+   then write bytes through the configured backend, calculate SHA-256, create a
    database row.
 7. Extract text locally:
    - PDF via PyMuPDF,
@@ -278,9 +294,12 @@ consistent database copy, managed uploads/demo assets and `BACKUP_INFO.txt`.
 - `database/manifest.json` — format, UTC time, dialect, row counts, file counts;
 - `BACKUP_INFO.txt`.
 
-In production the archive is uploaded to the separate private backup bucket. It
-contains personal data and password hashes, so it remains private and is
-trimmed to the configured local retention count. Restore is explicit:
+In production the archive is uploaded to the separate private Supabase Storage
+backup bucket. It contains personal data and password hashes, so it remains
+private and is trimmed to the configured local retention count. Supabase Storage
+Free caps a single file at 50 MB, so very large archives must be kept below that
+provider limit or the deployment must move to a paid plan with operator
+approval. Restore is explicit:
 
 ```powershell
 python scripts/restore_backup.py --zip <archive.zip>
@@ -313,7 +332,7 @@ repository-linked entities inherit that repository's visibility.
 - No local LLM, GPU or vector database.
 - Capped search corpus and document text.
 - On-demand charts and graph generation.
-- PostgreSQL stores metadata; large uploads are in private R2.
+- PostgreSQL stores metadata; large uploads are in private Supabase Storage.
 - Session/connection pools are bounded; migrations are serialised.
 
 ## 14. Known architectural limits
@@ -323,8 +342,10 @@ repository-linked entities inherit that repository's visibility.
 - Neon Free scales compute to zero after 5 minutes, so the first request may be
   slower. Free compute/storage quotas can suspend the database until the next
   billing period.
-- R2 free tier provides 10 GB-month storage; the database contains metadata, so
-  the effective limit is larger than the upload allowance.
+- Supabase Storage Free provides 1 GB of file storage and a 50 MB maximum file
+  size. OMNILOGY's 800 MB application ceiling includes backups, leaving room for
+  provider metadata and temporary objects. The database contains metadata, so
+  the effective file allowance is separate from the 1 GB Neon database plan.
 - Text extraction is local and basic; scanned PDFs require OCR outside this
   build.
 - Search/classification/comparison/assistant are lexical and deliberately

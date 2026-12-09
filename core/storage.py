@@ -1,8 +1,9 @@
 """Managed, path-safe storage for research files and local backups.
 
 Files are addressed by relative POSIX keys. A local backend is used for
-development; a private Cloudflare R2 backend is used in production. Permission
-checks always happen before these functions are called by services.
+development; a private Supabase Storage S3-compatible backend is used in
+production. Permission checks always happen before these functions are called
+by services.
 """
 from __future__ import annotations
 
@@ -18,7 +19,12 @@ from typing import BinaryIO, Iterator
 
 from config.settings import MAX_UPLOAD_BYTES, settings
 from core.logging_config import logger
-from core.storage_backends import LocalStorageBackend, normalize_key, storage_backend
+from core.storage_backends import (
+    LocalStorageBackend,
+    ensure_storage_capacity,
+    normalize_key,
+    storage_backend,
+)
 from core.utilities import new_uuid, utcnow
 from core.validation import (
     ValidationError,
@@ -93,6 +99,7 @@ def save_file(
         f"{repository_uuid}/{now.strftime('%Y')}/{now.strftime('%m')}/{stored_name}"
     )
     backend = storage_backend()
+    ensure_storage_capacity(len(data), backend=backend)
     backend.put_bytes(relative_path, data)
 
     absolute_path = backend.local_path(relative_path) if isinstance(backend, LocalStorageBackend) else None
@@ -124,7 +131,7 @@ def resolve_stored_path(relative_path: str) -> Path:
 def local_copy(relative_path: str) -> Iterator[Path]:
     """Yield a temporary local path for extraction/preview, then clean up.
 
-    Local files are yielded in place. R2 files are downloaded to a private
+    Local files are yielded in place. S3 objects are downloaded to a private
     application temp directory and deleted immediately after use.
     """
     backend = storage_backend()
@@ -155,7 +162,9 @@ def copy_file_to_repository(relative_path: str, repository_uuid: str) -> tuple[s
     target_key = normalize_key(
         f"{repository_uuid}/{now.strftime('%Y')}/{now.strftime('%m')}/{stored_name}"
     )
-    size, digest = storage_backend().copy(relative_path, target_key)
+    backend = storage_backend()
+    ensure_storage_capacity(backend.size(relative_path), backend=backend)
+    size, digest = backend.copy(relative_path, target_key)
     return target_key, stored_name, size, digest
 
 

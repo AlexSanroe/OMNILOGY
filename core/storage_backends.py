@@ -1,10 +1,10 @@
 """Storage backends for managed research files.
 
 The application always addresses files by a relative POSIX path. The local
-backend stores them under ``OMNILOGY_DATA_DIR/uploads`` for development. The R2
-backend stores the same keys in a private Cloudflare R2 bucket. No public URL
-or public ACL is ever created: every download passes through OMNILOGY's own
-permission checks.
+backend stores them under ``OMNILOGY_DATA_DIR/uploads`` for development. The S3
+backend stores the same keys in a private Supabase Storage bucket over its
+S3-compatible API. No public URL or public ACL is ever created: every download
+passes through OMNILOGY's own permission checks.
 """
 from __future__ import annotations
 
@@ -12,12 +12,15 @@ import contextlib
 import hashlib
 import posixpath
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
 from config.settings import MAX_UPLOAD_BYTES, settings
 from core.logging_config import logger
 from core.validation import ValidationError, ensure_within_directory
+
+_MEGABYTE = 1024 * 1024
 
 
 def normalize_key(relative_path: str) -> str:
@@ -111,17 +114,33 @@ class LocalStorageBackend:
                 yield path.relative_to(self.root).as_posix()
 
 
-class R2StorageBackend:
-    """Private S3-compatible Cloudflare R2 backend."""
+class S3StorageBackend:
+    """Private S3-compatible backend for Supabase Storage."""
 
-    name = "r2"
+    name = "s3"
 
     def __init__(self, *, bucket: str | None = None, prefix: str | None = None, client=None) -> None:
-        self.bucket = bucket or settings.r2_bucket
+        self.bucket = bucket or settings.s3_upload_bucket
         self.prefix = (prefix if prefix is not None else settings.storage_prefix).strip("/")
         self._client = client
         if not self.bucket:
             raise ValidationError("Object storage bucket is not configured.")
+        configured = {
+            name for name in (settings.s3_upload_bucket, settings.backup_s3_bucket) if name
+        }
+        if not configured:
+            raise ValidationError("Object storage buckets are not configured.")
+        if self.bucket not in configured:
+            raise ValidationError("Object storage bucket is not one of the configured private buckets.")
+
+    def _configured_bucket(self, bucket: str | None = None) -> str:
+        target = bucket or self.bucket
+        configured = {
+            name for name in (settings.s3_upload_bucket, settings.backup_s3_bucket) if name
+        }
+        if target not in configured:
+            raise ValidationError("Object storage bucket is not one of the configured private buckets.")
+        return target
 
     def _get_client(self):
         if self._client is not None:
@@ -129,19 +148,22 @@ class R2StorageBackend:
         import boto3
         from botocore.config import Config
 
-        endpoint = settings.r2_endpoint
-        if not endpoint and settings.r2_account_id:
-            endpoint = f"https://{settings.r2_account_id}.r2.cloudflarestorage.com"
+        endpoint = settings.s3_endpoint_url
         if not endpoint:
             raise ValidationError("Object storage endpoint is not configured.")
+        if not (settings.s3_access_key_id and settings.s3_secret_access_key):
+            raise ValidationError("Object storage credentials are not configured.")
         self._client = boto3.client(
             "s3",
             endpoint_url=endpoint,
-            aws_access_key_id=settings.r2_access_key_id,
-            aws_secret_access_key=settings.r2_secret_access_key,
-            region_name=settings.r2_region or "auto",
+            aws_access_key_id=settings.s3_access_key_id,
+            aws_secret_access_key=settings.s3_secret_access_key,
+            region_name=settings.s3_region or "auto",
             config=Config(
                 signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
                 retries={"max_attempts": 3, "mode": "standard"},
                 connect_timeout=10,
                 read_timeout=60,
@@ -254,14 +276,55 @@ class R2StorageBackend:
             if not token:
                 break
 
+    def bucket_bytes(self, bucket: str | None = None) -> int:
+        """Return the total stored bytes in one configured private bucket."""
+        target = self._configured_bucket(bucket)
+        client = self._get_client()
+        total = 0
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=target):
+            for item in page.get("Contents", []):
+                total += int(item.get("Size", 0))
+        return total
 
-_backend: LocalStorageBackend | R2StorageBackend | None = None
+
+@dataclass(frozen=True)
+class StorageUsage:
+    """Application storage usage across uploads and private backups."""
+
+    upload_bytes: int
+    backup_bytes: int
+    quota_bytes: int
+
+    @property
+    def used_bytes(self) -> int:
+        return self.upload_bytes + self.backup_bytes
+
+    @property
+    def remaining_bytes(self) -> int:
+        return max(self.quota_bytes - self.used_bytes, 0)
+
+    @property
+    def percent(self) -> float:
+        if self.quota_bytes <= 0:
+            return 100.0
+        return self.used_bytes / self.quota_bytes * 100
 
 
-def storage_backend() -> LocalStorageBackend | R2StorageBackend:
+_backend: LocalStorageBackend | S3StorageBackend | None = None
+
+
+def storage_backend() -> LocalStorageBackend | S3StorageBackend:
     global _backend
     if _backend is None:
-        _backend = R2StorageBackend() if settings.storage_backend == "r2" else LocalStorageBackend()
+        if settings.storage_backend == "s3":
+            _backend = S3StorageBackend()
+        elif settings.storage_backend == "local":
+            _backend = LocalStorageBackend()
+        else:
+            raise ValidationError(
+                "OMNILOGY_STORAGE_BACKEND must be 'local' or 's3'."
+            )
     return _backend
 
 
@@ -269,6 +332,76 @@ def reset_storage_backend() -> None:
     """Test/seam helper; production never needs to reset the backend."""
     global _backend
     _backend = None
+
+
+def storage_usage(backend: S3StorageBackend | None = None) -> StorageUsage | None:
+    """Return uploads plus backup-bucket usage for the S3 backend.
+
+    The application ceiling intentionally includes both private buckets because
+    Supabase Storage counts all objects against the same project allowance.
+    """
+    selected = backend or storage_backend()
+    if not isinstance(selected, S3StorageBackend):
+        return None
+    upload_bytes = selected.bucket_bytes(selected.bucket)
+    backup_bytes = 0
+    if settings.backup_s3_bucket and settings.backup_s3_bucket != selected.bucket:
+        backup_bytes = selected.bucket_bytes(settings.backup_s3_bucket)
+    return StorageUsage(
+        upload_bytes=upload_bytes,
+        backup_bytes=backup_bytes,
+        quota_bytes=settings.storage_quota_mb * _MEGABYTE,
+    )
+
+
+def ensure_storage_capacity(
+    additional_bytes: int,
+    *,
+    backend: S3StorageBackend | None = None,
+) -> None:
+    """Reject a write that would exceed the application storage ceiling.
+
+    This is a best-effort application safeguard, not a substitute for the
+    provider's hard quota. Existing research is never deleted to make room.
+    """
+    if additional_bytes <= 0:
+        return
+    selected = backend or storage_backend()
+    if not isinstance(selected, S3StorageBackend):
+        return
+    try:
+        usage = storage_usage(selected)
+    except Exception as exc:
+        logger.warning("Object storage usage could not be measured: %s", type(exc).__name__)
+        raise ValidationError(
+            "Object storage capacity could not be verified, so the upload was refused."
+        ) from exc
+    if usage is None:
+        return
+    projected = usage.used_bytes + additional_bytes
+    if projected > usage.quota_bytes:
+        logger.warning(
+            "Object storage ceiling reached: uploads=%s bytes backups=%s bytes "
+            "incoming=%s bytes quota=%s bytes",
+            usage.upload_bytes,
+            usage.backup_bytes,
+            additional_bytes,
+            usage.quota_bytes,
+        )
+        raise ValidationError(
+            f"The {settings.storage_quota_mb} MB application storage ceiling would be exceeded. "
+            f"{usage.used_bytes / _MEGABYTE:.1f} MB is already used by research files and private "
+            "backups. The upload was refused; no existing research was deleted and no billing "
+            "upgrade was made. An administrator must free space or raise the configured ceiling."
+        )
+    if usage.quota_bytes and projected / usage.quota_bytes * 100 >= settings.storage_warning_percent:
+        logger.warning(
+            "Object storage is near the application ceiling: uploads=%s bytes backups=%s bytes "
+            "quota=%s bytes",
+            usage.upload_bytes,
+            usage.backup_bytes,
+            usage.quota_bytes,
+        )
 
 
 def storage_health() -> tuple[bool, str]:

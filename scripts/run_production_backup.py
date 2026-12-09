@@ -8,9 +8,10 @@ Required environment (normally GitHub Actions secrets):
     OMNILOGY_ENV=production
     OMNILOGY_DATABASE_URL=postgresql://...
     OMNILOGY_DATABASE_SSL=require
-    OMNILOGY_STORAGE_BACKEND=r2
-    OMNILOGY_R2_ACCOUNT_ID / ACCESS_KEY_ID / SECRET_ACCESS_KEY / BUCKET
-    OMNILOGY_BACKUP_R2_BUCKET
+    OMNILOGY_STORAGE_BACKEND=s3
+    OMNILOGY_S3_ENDPOINT_URL / REGION / ACCESS_KEY_ID / SECRET_ACCESS_KEY
+    OMNILOGY_S3_UPLOAD_BUCKET
+    OMNILOGY_BACKUP_S3_BUCKET
     OMNILOGY_SECRET_KEY, OMNILOGY_PUBLIC_BASE_URL, SMTP and setup token
 
 Only the backup bucket receives the archive; no uploads bucket object is made
@@ -51,8 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         for issue in settings.production_issues():
             print(f"  - {issue}", file=sys.stderr)
         return 2
-    if not settings.backup_r2_bucket:
-        print("Refusing backup: OMNILOGY_BACKUP_R2_BUCKET is not configured.", file=sys.stderr)
+    if not settings.backup_s3_bucket:
+        print("Refusing backup: OMNILOGY_BACKUP_S3_BUCKET is not configured.", file=sys.stderr)
         return 2
 
     try:
@@ -70,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         "rows": manifest.get("rows"),
         "files": manifest.get("files"),
         "created_at": manifest.get("created_at"),
-        "uploaded_to": f"r2://{settings.backup_r2_bucket}/omnology-backups/{archive.name}",
+        "uploaded_to": f"s3://{settings.backup_s3_bucket}/omnology-backups/{archive.name}",
     }, indent=2))
     return 0
 

@@ -19,7 +19,7 @@ from sqlalchemy import func, select, text
 from config.settings import settings
 from core.logging_config import logger
 from core.storage import storage_backend
-from core.storage_backends import R2StorageBackend, normalize_key
+from core.storage_backends import S3StorageBackend, normalize_key, storage_usage
 from core.utilities import utcnow
 from core.validation import ValidationError
 from database.connection import SessionLocal, engine
@@ -137,13 +137,30 @@ def create_production_backup() -> Path:
 
 
 def _upload_backup(target: Path) -> None:
-    if not settings.backup_r2_bucket:
+    if not settings.backup_s3_bucket:
         if settings.is_production:
-            raise ValidationError("OMNILOGY_BACKUP_R2_BUCKET is not configured; refusing an off-platform backup.")
+            raise ValidationError(
+                "OMNILOGY_BACKUP_S3_BUCKET is not configured; refusing an off-platform backup."
+            )
         return
-    backend = R2StorageBackend(bucket=settings.backup_r2_bucket, prefix="omnology-backups")
+    if settings.backup_s3_bucket == settings.s3_upload_bucket:
+        raise ValidationError("The backup bucket must be separate from the uploads bucket.")
+    backend = S3StorageBackend(bucket=settings.backup_s3_bucket, prefix="omnology-backups")
     backend.upload_file(target, target.name)
     logger.info("Production backup uploaded to private object storage: %s", target.name)
+    try:
+        usage = storage_usage()
+    except Exception as exc:
+        logger.warning("Object storage usage after backup could not be measured: %s", type(exc).__name__)
+    else:
+        if usage is not None and usage.used_bytes > usage.quota_bytes:
+            logger.warning(
+                "Object storage exceeds the application ceiling after backup: "
+                "uploads=%s bytes backups=%s bytes quota=%s bytes. New uploads will be refused.",
+                usage.upload_bytes,
+                usage.backup_bytes,
+                usage.quota_bytes,
+            )
 
 
 def _trim_backups(newest: Path) -> None:

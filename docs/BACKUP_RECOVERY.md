@@ -5,13 +5,13 @@
 | Store | Contents | Native protection on the free stack | OMNILOGY backup |
 |-------|----------|-------------------------------------|-----------------|
 | Neon PostgreSQL | users, profiles, repositories, contributions, revisions, discussions, audit, tokens | 6-hour point-in-time history (up to 1 GB of changes), 1 manual snapshot | Logical JSONL dump inside every production archive |
-| Cloudflare R2 uploads | documents, images, avatars, museum media | Provider durability/versioning if enabled | Every managed object copied into the archive |
-| Cloudflare R2 backups | production archives | Private bucket; add lifecycle/versioning | Restore source |
+| Supabase Storage uploads | documents, images, avatars, museum media | Provider durability/versioning if enabled | Every managed object copied into the archive |
+| Supabase Storage backups | production archives | Private bucket; add lifecycle to control storage usage | Restore source |
 | Streamlit Cloud filesystem | temporary local copies/logs | **Ephemeral** | Never treated as durable |
 
 The application archive is deliberately portable and covers both stores
 consistently enough to rebuild an OMNILOGY instance without Neon- or
-Cloudflare-specific tooling.
+Supabase-specific tooling.
 
 ## 2. Recovery objectives
 
@@ -20,13 +20,13 @@ Suggested policy (the operator must approve the real values):
 | Objective | Free-stack reality |
 |-----------|--------------------|
 | RPO (maximum lost writes) | 6 hours with Neon PITR; longer if relying only on manual logical backups (for example 24 hours with daily backups, 7 days with weekly) |
-| RTO (time to restore service) | Minutes to a few hours: create an empty Neon database and R2 bucket, run the restore CLI, verify, then point Streamlit secrets at the restored stores |
+| RTO (time to restore service) | Minutes to a few hours: create an empty Neon database and Supabase Storage bucket, run the restore CLI, verify, then point Streamlit secrets at the restored stores |
 | Backup retention | Local default 5 archives; choose a private backup-bucket lifecycle (for example 30 or 90 days) |
 | Restore testing | Before launch, after material changes, and quarterly |
 
 There is no automatic failover, cross-region replication or zero-data-loss
 guarantee on the free plans. Streamlit Community Cloud can hibernate or have an
-outage; the durable data remains in Neon and R2.
+outage; the durable data remains in Neon and Supabase Storage.
 
 ## 3. Creating a backup
 
@@ -45,20 +45,29 @@ omnology_backup_YYYYMMDD_HHMMSS.zip
 ```
 
 The archive is written under `OMNILOGY_DATA_DIR/backups` (temporary on
-Streamlit Cloud), then uploaded to `OMNILOGY_BACKUP_R2_BUCKET` under
+Streamlit Cloud), then uploaded to `OMNILOGY_BACKUP_S3_BUCKET` under
 `omnology-backups/`. The Settings page offers a direct HTTPS download for the
 current session.
 
 Before creating a production backup, the app requires a configured private
-backup bucket. In local mode the archive stays local.
+backup bucket separate from the uploads bucket. In local mode the archive stays
+local.
+
+Supabase Storage Free counts both buckets against 1 GB and caps a single file at
+50 MB. OMNILOGY's 800 MB application ceiling also includes the backup bucket, so
+retained archives reduce the space available for research uploads. The app
+warns administrators when usage reaches 80%, refuses new research uploads above
+the ceiling, and never deletes research or upgrades billing automatically. Keep
+the backup archive below the provider's per-file limit; prune old archives
+according to the operator's retention policy.
 
 ### From GitHub Actions or an operator machine
 
 ```powershell
 $env:OMNILOGY_ENV = "production"
 $env:OMNILOGY_DATABASE_URL = "postgresql://…"
-$env:OMNILOGY_STORAGE_BACKEND = "r2"
-# …all R2, SMTP, HTTPS URL, secret key and backup-bucket settings…
+$env:OMNILOGY_STORAGE_BACKEND = "s3"
+# …all OMNILOGY_S3_*, SMTP, HTTPS URL, secret key and backup-bucket settings…
 .\.venv\Scripts\python.exe scripts\run_production_backup.py --data-dir "$env:TEMP\omnology-backup"
 ```
 
@@ -107,8 +116,9 @@ The restore verifies database row counts and the archive's file count.
    and record the UTC time before changing anything.
 2. **Create an empty Neon database** in the chosen region. Do not run the app
    against it yet.
-3. **Create an empty private R2 uploads bucket**, or confirm the target bucket is
-   empty. The restore writes objects through the configured backend.
+3. **Create an empty private Supabase Storage uploads bucket**, or confirm the
+   target bucket is empty. The restore writes objects through the configured
+   backend.
 4. **Configure the restore environment** on a trusted machine with the
    repository and `.venv`:
 
@@ -116,12 +126,13 @@ The restore verifies database row counts and the archive's file count.
    $env:OMNILOGY_ENV = "production"
    $env:OMNILOGY_DATABASE_URL = "postgresql://…new-empty-database…"
    $env:OMNILOGY_DATABASE_SSL = "require"
-   $env:OMNILOGY_STORAGE_BACKEND = "r2"
-   $env:OMNILOGY_R2_ACCOUNT_ID = "…"
-   $env:OMNILOGY_R2_ACCESS_KEY_ID = "…"
-   $env:OMNILOGY_R2_SECRET_ACCESS_KEY = "…"
-   $env:OMNILOGY_R2_BUCKET = "…new-empty-uploads-bucket…"
-   $env:OMNILOGY_BACKUP_R2_BUCKET = "…private-backups…"
+   $env:OMNILOGY_STORAGE_BACKEND = "s3"
+   $env:OMNILOGY_S3_ENDPOINT_URL = "https://…storage.supabase.co/storage/v1/s3"
+   $env:OMNILOGY_S3_REGION = "…project-region…"
+   $env:OMNILOGY_S3_ACCESS_KEY_ID = "…"
+   $env:OMNILOGY_S3_SECRET_ACCESS_KEY = "…"
+   $env:OMNILOGY_S3_UPLOAD_BUCKET = "…new-empty-uploads-bucket…"
+   $env:OMNILOGY_BACKUP_S3_BUCKET = "…private-backups…"
    $env:OMNILOGY_SECRET_KEY = "…32+ random characters…"
    $env:OMNILOGY_PUBLIC_BASE_URL = "https://…"
    # SMTP and setup token are also needed because production refuses incomplete settings.
@@ -148,14 +159,15 @@ The restore verifies database row counts and the archive's file count.
    Open a restored document through the app and compare its SHA-256 in the
    document record. Do not rely only on row counts.
 8. **Point the app at the restored stores.** Update the Streamlit secrets
-   (`OMNILOGY_DATABASE_URL`, `OMNILOGY_R2_BUCKET`) and reboot. If the old bucket
-   is intact, you may keep using it; the restore must have written all archived
-   objects before the app is reopened.
+   (`OMNILOGY_DATABASE_URL`, `OMNILOGY_S3_UPLOAD_BUCKET`) and reboot. If the old
+   bucket is intact, you may keep using it; the restore must have written all
+   archived objects before the app is reopened.
 9. **Create a fresh backup** immediately and verify it restores into another
    empty database.
 10. **Communicate** the recovery, any data loss window and required password
-    resets. If credentials may have leaked, rotate the database password, R2
-    keys, SMTP key, setup token and deployment secret before reopening.
+    resets. If credentials may have leaked, rotate the database password,
+    Supabase S3 keys, SMTP key, setup token and deployment secret before
+    reopening.
 
 ### Restore drill evidence
 
@@ -182,25 +194,29 @@ from a real provider outage.
   changes. Use the Neon console's restore/branch features; confirm the target
   time and branch before switching the app.
 - **Manual snapshot:** Free includes one manual snapshot. It covers PostgreSQL,
-  not R2 files.
+  not Supabase Storage files.
 - **Quota suspension:** when compute/egress is exhausted, connections fail with
   SQLSTATE `53000` until the next period or an upgrade. Export before
   downgrading; do not assume data is gone.
 
-### Cloudflare R2
+### Supabase Storage
 
-- Use bucket versioning/lifecycle if available on the current plan.
-- R2 objects are private; deleting an object is immediate unless versioning or
-  another protection is enabled.
-- The application backup is the cross-store recovery mechanism. R2 provider
-  copies alone do not restore the PostgreSQL rows.
+- Keep both buckets private and configure lifecycle/retention for backups.
+- Supabase's S3 protocol does not expose S3 versioning semantics. If
+  provider-side object versioning is available in the current plan, enable it
+  through the provider controls; deleting an object through S3 is otherwise
+  permanent.
+- The application backup is the cross-store recovery mechanism. Supabase
+  Storage copies alone do not restore the PostgreSQL rows.
+- Free projects pause after a week without activity. A paused project is not a
+  substitute for a backup; export important archives before long inactivity.
 
 ### Streamlit Community Cloud
 
 - The filesystem is ephemeral. Rebooting or redeploying loses local backups and
   temporary files.
-- If the platform is unavailable, the data in Neon/R2 remains; there is no
-  automatic secondary host in this design.
+- If the platform is unavailable, the data in Neon/Supabase Storage remains;
+  there is no automatic secondary host in this design.
 - Community Cloud logs have limited retention. Export incident-relevant logs
   promptly.
 

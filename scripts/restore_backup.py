@@ -5,8 +5,8 @@ Usage:
 
 The database, object-storage and data-directory settings come from the current
 environment/.env, or can be overridden with the arguments below. Restore always
-targets the configured storage backend, so an R2 deployment needs its normal
-OMNILOGY_R2_* variables set.
+targets the configured storage backend, so a Supabase deployment needs its
+normal OMNILOGY_S3_* variables set.
 
 The target database must be empty. ``--allow-nonempty`` exists only for a
 deliberate disaster-recovery merge into a database whose rows were already

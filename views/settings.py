@@ -300,8 +300,38 @@ def _admin_tab(user) -> None:
     except Exception:
         storage_ok, storage_note = False, "check failed"
     c4.metric("Object storage", "Online" if storage_ok else "Unavailable", storage_note)
+    try:
+        from core.storage_backends import storage_usage
+        usage = storage_usage()
+    except Exception:
+        usage = None
+    if usage is not None:
+        st.caption(
+            f"Object storage capacity: {human_size(usage.used_bytes)} of "
+            f"{human_size(usage.quota_bytes)} used ({usage.percent:.1f}%), including "
+            f"{human_size(usage.backup_bytes)} of private backups. "
+            f"Uploads are refused above {settings.storage_quota_mb} MB; existing research is never "
+            "deleted and billing is never upgraded automatically."
+        )
+        if usage.percent >= 100:
+            st.error(
+                "The application storage ceiling is full. New uploads and replacements will be "
+                "refused until an administrator removes disposable backups or raises the ceiling."
+            )
+        elif usage.percent >= settings.storage_warning_percent:
+            st.warning(
+                f"Object storage is at {usage.percent:.1f}% of the "
+                f"{settings.storage_quota_mb} MB application ceiling, including the private "
+                "backup bucket. Plan retention before new uploads are refused."
+            )
+    elif settings.storage_backend == "s3":
+        st.warning(
+            "Object storage capacity could not be measured. New uploads will be refused until "
+            "the S3 endpoint, credentials and bucket permissions are working."
+        )
     st.caption(f"Environment: {settings.environment} · Storage backend: {settings.storage_backend} · "
-               f"Email transport: {settings.email_transport} · Upload limit: {settings.max_upload_mb} MB")
+               f"Email transport: {settings.email_transport} · Upload limit: {settings.max_upload_mb} MB · "
+               f"Storage ceiling: {settings.storage_quota_mb} MB")
     for issue in (settings.production_issues() if settings.is_production else []):
         st.warning(issue)
 

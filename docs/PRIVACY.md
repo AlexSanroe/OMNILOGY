@@ -56,7 +56,7 @@ The reference zero-budget deployment uses:
 |----------|------|------|-----------------|
 | Streamlit Community Cloud (Snowflake) | Application hosting, logs, platform telemetry | Session traffic, app logs, secrets | Hosted in the United States; platform documentation states usage statistics are gathered |
 | Neon (Databricks) | PostgreSQL database | Account, research metadata, audit and security rows | Operator selects the project region |
-| Cloudflare R2 | Private object storage and private backup bucket | Uploaded files, backup archives | Cloudflare network; keep public access disabled |
+| Supabase Storage | Private object storage and private backup bucket | Uploaded files, backup archives | Supabase project region selected by the operator; keep buckets private and use S3 access keys |
 | Brevo | SMTP transactional email | Email address, username, verification/reset link | EU/other locations depending on account; check current terms |
 | GitHub | Source code, optional CI/backup workflows and secrets | Repository code, workflow logs, backup job metadata | Global; do not commit personal data |
 
@@ -113,9 +113,9 @@ privacy notice. A local deployment sends no such platform telemetry when
 ## 8. Security
 
 Passwords are bcrypt-hashed. Private files are served only after permission
-checks. R2 buckets are private. PostgreSQL connections use TLS in production.
-No system is perfectly secure; see [SECURITY.md](SECURITY.md) for controls,
-residual risks and incident guidance.
+checks. Supabase Storage buckets are private. PostgreSQL connections use TLS in
+production. No system is perfectly secure; see [SECURITY.md](SECURITY.md) for
+controls, residual risks and incident guidance.
 
 ## 9. Rights and requests
 

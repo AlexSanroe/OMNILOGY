@@ -80,6 +80,8 @@ class Settings:
     setup_token: str = os.getenv("OMNILOGY_SETUP_TOKEN", "")
     backup_retention: int = _as_int("OMNILOGY_BACKUP_RETENTION", 5)
     max_export_mb: int = _as_int("OMNILOGY_MAX_EXPORT_MB", 512)
+    storage_quota_mb: int = _as_int("OMNILOGY_STORAGE_QUOTA_MB", 800)
+    storage_warning_percent: int = _as_int("OMNILOGY_STORAGE_WARNING_PERCENT", 80)
 
     # Email delivery (SMTP). Zero-budget providers such as Brevo work here.
     email_transport: str = os.getenv("OMNILOGY_EMAIL_TRANSPORT", "console").strip().lower()
@@ -99,17 +101,16 @@ class Settings:
     login_lockout_minutes: int = _as_int("OMNILOGY_LOGIN_LOCKOUT_MINUTES", 15)
     registration_max_per_hour: int = _as_int("OMNILOGY_REGISTRATION_MAX_PER_HOUR", 5)
 
-    # Object storage. Local is the development default; R2 is the production
-    # private S3-compatible backend.
+    # Object storage. Local is the development default; "s3" is the production
+    # private Supabase Storage S3-compatible backend.
     storage_backend: str = os.getenv("OMNILOGY_STORAGE_BACKEND", "local").strip().lower()
     storage_prefix: str = os.getenv("OMNILOGY_STORAGE_PREFIX", "uploads").strip("/")
-    r2_account_id: str = os.getenv("OMNILOGY_R2_ACCOUNT_ID", "").strip()
-    r2_access_key_id: str = os.getenv("OMNILOGY_R2_ACCESS_KEY_ID", "").strip()
-    r2_secret_access_key: str = os.getenv("OMNILOGY_R2_SECRET_ACCESS_KEY", "")
-    r2_bucket: str = os.getenv("OMNILOGY_R2_BUCKET", "").strip()
-    r2_endpoint: str = os.getenv("OMNILOGY_R2_ENDPOINT", "").strip().rstrip("/")
-    r2_region: str = os.getenv("OMNILOGY_R2_REGION", "auto").strip()
-    backup_r2_bucket: str = os.getenv("OMNILOGY_BACKUP_R2_BUCKET", "").strip()
+    s3_endpoint_url: str = os.getenv("OMNILOGY_S3_ENDPOINT_URL", "").strip().rstrip("/")
+    s3_region: str = os.getenv("OMNILOGY_S3_REGION", "").strip()
+    s3_access_key_id: str = os.getenv("OMNILOGY_S3_ACCESS_KEY_ID", "").strip()
+    s3_secret_access_key: str = os.getenv("OMNILOGY_S3_SECRET_ACCESS_KEY", "")
+    s3_upload_bucket: str = os.getenv("OMNILOGY_S3_UPLOAD_BUCKET", "").strip()
+    backup_s3_bucket: str = os.getenv("OMNILOGY_BACKUP_S3_BUCKET", "").strip()
 
     upload_dir: Path = field(init=False)
     processed_dir: Path = field(init=False)
@@ -162,13 +163,39 @@ class Settings:
         issues: list[str] = []
         if not self.is_postgres:
             issues.append("OMNILOGY_DATABASE_URL must point to PostgreSQL in production.")
-        if self.storage_backend != "r2":
-            issues.append("OMNILOGY_STORAGE_BACKEND must be 'r2' in production.")
-        elif not all((self.r2_account_id, self.r2_access_key_id,
-                      self.r2_secret_access_key, self.r2_bucket)):
-            issues.append("Cloudflare R2 credentials/bucket are incomplete.")
-        if self.storage_backend == "r2" and not (self.r2_endpoint or self.r2_account_id):
-            issues.append("Cloudflare R2 endpoint or account id is missing.")
+        if self.storage_backend != "s3":
+            issues.append(
+                "OMNILOGY_STORAGE_BACKEND must be 's3' in production "
+                "(private Supabase Storage over its S3-compatible API)."
+            )
+        else:
+            if not all((
+                self.s3_endpoint_url,
+                self.s3_region,
+                self.s3_access_key_id,
+                self.s3_secret_access_key,
+                self.s3_upload_bucket,
+            )):
+                issues.append(
+                    "Supabase S3 endpoint, region, access key, secret and uploads bucket are incomplete."
+                )
+            if self.s3_endpoint_url and not self.s3_endpoint_url.startswith("https://"):
+                issues.append("OMNILOGY_S3_ENDPOINT_URL must use HTTPS.")
+            if (
+                self.s3_access_key_id.startswith("eyJ")
+                or self.s3_secret_access_key.startswith("eyJ")
+            ):
+                issues.append(
+                    "Use Supabase Storage S3 access keys, not service-role or anon JWT keys."
+                )
+        if not self.backup_s3_bucket:
+            issues.append("OMNILOGY_BACKUP_S3_BUCKET is required for off-platform backups.")
+        elif self.backup_s3_bucket == self.s3_upload_bucket:
+            issues.append("OMNILOGY_BACKUP_S3_BUCKET must be a separate private bucket.")
+        if self.storage_quota_mb <= 0:
+            issues.append("OMNILOGY_STORAGE_QUOTA_MB must be a positive number of megabytes.")
+        if not 0 < self.storage_warning_percent < 100:
+            issues.append("OMNILOGY_STORAGE_WARNING_PERCENT must be between 1 and 99.")
         if not self.public_base_url.startswith("https://"):
             issues.append("OMNILOGY_PUBLIC_BASE_URL must be the public HTTPS app URL.")
         if self.is_postgres and (
@@ -186,8 +213,6 @@ class Settings:
                 issues.append("OMNILOGY_SMTP_STARTTLS must be enabled in production.")
         if len(self.secret_key) < 32:
             issues.append("OMNILOGY_SECRET_KEY must contain at least 32 random characters.")
-        if not self.backup_r2_bucket:
-            issues.append("OMNILOGY_BACKUP_R2_BUCKET is required for off-platform backups.")
         return issues
 
 
