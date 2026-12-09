@@ -1,0 +1,18 @@
+# OMNILOGY local configuration
+[theme]
+base = "dark"
+primaryColor = "#F47721"
+backgroundColor = "#0B0B0D"
+secondaryBackgroundColor = "#141416"
+textColor = "#FFFFFF"
+font = "sans serif"
+
+[server]
+maxUploadSize = 50
+
+[client]
+toolbarMode = "minimal"
+showSidebarNavigation = false
+
+[browser]
+gatherUsageStats = false

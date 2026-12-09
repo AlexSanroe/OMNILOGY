@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Local configuration and secrets
+.env
+.streamlit/secrets.toml
+
+# Runtime data: database, managed uploads, processed text, demos, backups, logs
+data/**
+!data/.gitkeep
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Archives and logs outside data/
+*.zip
+*.log

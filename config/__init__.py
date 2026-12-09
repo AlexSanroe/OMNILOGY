@@ -1,0 +1,1 @@
+"""OMNILOGY configuration package."""
