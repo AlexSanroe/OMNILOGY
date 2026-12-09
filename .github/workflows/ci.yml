@@ -30,7 +30,6 @@ jobs:
       OMNILOGY_ENV: test
       OMNILOGY_DATABASE_URL: postgresql+psycopg://omnology:test-only-password@127.0.0.1:5432/omnology
       OMNILOGY_DATABASE_SSL: disable
-      OMNILOGY_DATA_DIR: ${{ runner.temp }}/omnology-data
       OMNILOGY_REQUIRE_EMAIL_VERIFICATION: "false"
       PYTHONIOENCODING: utf-8
     steps:
@@ -48,4 +47,6 @@ jobs:
           python -m compileall -q app.py components views services core database config tests scripts
           ruff check app.py components views services core database config tests scripts --select E9,F
       - name: Test against PostgreSQL
+        env:
+          OMNILOGY_DATA_DIR: ${{ runner.temp }}/omnology-data
         run: python -m pytest -q
