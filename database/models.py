@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
@@ -31,19 +32,25 @@ class Base(DeclarativeBase):
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (
-        CheckConstraint(f"role IN ({','.join(repr(r) for r in ROLES)})", name="ck_user_role"),
-        Index("ix_users_role_active", "role", "is_active"),
-    )
+
     id = Column(Integer, primary_key=True)
     username = Column(String(64), nullable=False, unique=True, index=True)
     email = Column(String(255), nullable=False, unique=True, index=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(String(32), nullable=False, default="researcher", index=True)
     is_active = Column(Boolean, nullable=False, default=True)
+    email_verified = Column(Boolean, nullable=False, default=False)
+    session_version = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
     last_login_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(f"role IN ({','.join(repr(r) for r in ROLES)})", name="ck_user_role"),
+        Index("ix_users_role_active", "role", "is_active"),
+        Index("uq_users_username_lower", func.lower(username), unique=True),
+        Index("uq_users_email_lower", func.lower(email), unique=True),
+    )
 
     profile = relationship("UserProfile", back_populates="user", uselist=False,
                            cascade="all, delete-orphan")
@@ -547,4 +554,29 @@ class ContentReport(Base):
     resolved_at = Column(DateTime, nullable=True)
     reporter = relationship("User", foreign_keys=[reporter_id])
     resolver = relationship("User", foreign_keys=[resolved_by])
+
+
+class AuthToken(Base):
+    """Single-use, hashed tokens for email verification and password reset."""
+    __tablename__ = "auth_tokens"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    purpose = Column(String(32), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    used_at = Column(DateTime, nullable=True)
+    request_ip = Column(String(80), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+    user = relationship("User")
+
+
+class LoginAttempt(Base):
+    """Authentication attempts used for database-backed rate limiting."""
+    __tablename__ = "login_attempts"
+    id = Column(Integer, primary_key=True)
+    identity_hash = Column(String(64), nullable=False, index=True)
+    ip_address = Column(String(80), nullable=True, index=True)
+    successful = Column(Boolean, nullable=False, default=False)
+    attempted_at = Column(DateTime, nullable=False, default=utcnow, index=True)
 

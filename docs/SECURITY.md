@@ -1,136 +1,243 @@
 # OMNILOGY Security and Privacy
 
-## Intended deployment
+## 1. Scope and honest status
 
-OMNILOGY is a **local-first, single-machine application**. The intended deployment is a trusted
-Windows workstation accessed at `127.0.0.1`. It is not designed or hardened for direct exposure to
-the public internet, multi-tenant hosting, or hostile administrators.
+OMNILOGY now has a **production deployment profile** (PostgreSQL, private R2
+storage, HTTPS, email verification, password reset, database-backed limits,
+off-platform backups). That is not the same as a security certification.
 
-For local-only operation, bind explicitly to loopback:
+- No independent penetration test, SOC 2 audit, ISO certification, load test or
+  formal threat-model review has been performed.
+- The free hosting/database/storage providers have no uptime SLA on their free
+  plans.
+- The application is a Streamlit app, not a hardened API gateway or multi-tenant
+  hypervisor.
+- Administrators can read private research and personal account data.
+- User research is unverified by design; provenance controls are not truth
+  verification.
 
-```powershell
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
-```
+Production must remain locked unless every configured dependency is real and
+passing. Never put secrets in Git, screenshots, issues or documentation.
 
-If you change the bind address, place OMNILOGY behind a hardened reverse proxy with TLS, access
-control, rate limiting, backups and monitoring. That configuration is outside this build's scope.
+## 2. Deployment and transport
 
-## Accounts and sessions
+- Public production URL must be HTTPS. `OMNILOGY_PUBLIC_BASE_URL` must start
+  with `https://`; the app refuses to start otherwise.
+- Streamlit Community Cloud terminates TLS and serves the app over HTTPS.
+- Community Cloud hosts apps in the United States and applies platform-wide
+  configuration. Its documentation states that it disables XSRF protection and
+  shows error details off; these are platform properties, not OMNILOGY
+  settings. Do not assume custom reverse-proxy controls on the free tier.
+- Secrets are injected through Streamlit Cloud's Secrets editor (flat uppercase
+  keys), GitHub Actions secrets for the optional backup job, or an untracked
+  local `.env` for development. `.env`, `.streamlit/secrets.toml` and `data/`
+  are git-ignored.
+- PostgreSQL connections use psycopg 3 with TLS (`sslmode=require` by default).
+  R2 uses the S3 API over HTTPS.
+- The app refuses to start when the production profile lacks PostgreSQL, R2
+  credentials, private backup bucket, HTTPS URL, SMTP or a 32+ character secret
+  key. The first-run administrator additionally requires
+  `OMNILOGY_SETUP_TOKEN`.
 
-- The first account is created only while the users table is empty. It becomes the administrator.
-- No default account or password exists; no credential is hard-coded in source or docs.
-- Passwords are hashed with **bcrypt, cost 12**. Plain-text passwords are never stored or logged.
-- Password policy: at least 12 characters, upper case, lower case, a number and a symbol; maximum
-  72 bytes for bcrypt.
-- Sign-in accepts a username or email. Failures return one generic message.
-- Inactive accounts cannot sign in and active sessions are invalidated on the next page load.
-- The Streamlit session stores only the user ID/username/role and timestamps. The user row is
-  re-read from the database on each request; role changes take effect immediately.
-- Idle sessions expire after **480 minutes** by default (`OMNILOGY_SESSION_TIMEOUT_MINUTES`).
-- Password changes require the current password and confirmation.
-- Audit events are written to `activity_logs` for first-run setup, sign-in, registration, password
-  changes, role/status changes, demo operations and backups. The audit writer is best-effort and
-  never blocks the workflow.
+Residual platform risks: shared free-tier infrastructure, provider-side
+incidents, US data location, platform log access, dependency compromise and
+denial of service. The operator must monitor the provider status pages and the
+application's system-health panel.
 
-**Not implemented:** email verification, password reset, two-factor authentication, account lockout,
-login rate limiting, secure remote session storage or SSO.
+## 3. Accounts, passwords and sessions
 
-## Authorization and private data
+- The first account is created only while the users table is empty and becomes
+  the administrator. No default account or password exists.
+- Production first-run setup requires the deployment setup token. Compare it
+  with `secrets.compare_digest`; rotate or remove it from secrets after setup.
+- Passwords are hashed with **bcrypt, cost 12**. Plain-text passwords are never
+  stored or logged.
+- Password policy: at least 12 characters, upper case, lower case, a number and
+  a symbol; maximum 72 bytes for bcrypt.
+- Sign-in accepts a username or email. Unknown users perform a dummy bcrypt
+  check to reduce timing-based enumeration; failures return one generic
+  message.
+- Inactive accounts cannot sign in. Active sessions are invalidated on the next
+  request when the account is deactivated or `session_version` changes.
+- The Streamlit session stores only the user ID/username/role, session version
+  and timestamps. The user row is re-read from the database on each request.
+- Idle sessions expire after **480 minutes** by default.
+- Password change requires the current password and confirmation; success
+  increments `session_version` and signs out other sessions.
+- Audit events are best-effort rows in `activity_logs` for setup, sign-in,
+  registration, password changes, role/status changes, reset, deletion, demo
+  operations and backups. Audit failure never blocks the user workflow.
 
-Authorization is centralized in `core/permissions.py` and enforced again in state-changing services;
-hiding a UI control is never the only control.
+### Email verification
 
-- Private/draft repositories are visible only to their owner, collaborators and administrators.
-- Public discovery always requires `visibility == "Public" AND publication_status == "Published"
-  AND is_deleted == False`.
-- `list_repositories()` intentionally never returns private/draft records; owner views use a separate
-  query.
-- Private contributions require repository edit access.
-- Document access, replacement and retirement require repository edit access.
-- Search and the assistant build their corpus from public, published, non-deleted repositories only.
-  Tests assert that private text does not appear in results.
-- Knowledge-graph entities linked to non-public repositories are excluded from public listings.
-- Repository deletion is soft and requires typing the exact title. Files are retained.
-- Administrators can view and manage private records as part of platform administration. This is a
-  deliberate, documented power, not an isolation guarantee against the machine administrator.
+When `OMNILOGY_REQUIRE_EMAIL_VERIFICATION=true` (production default), accounts
+are created unverified and cannot sign in until the link is used. Tokens are
+32-byte random values, stored only as SHA-256 hashes, single-use, expiring
+(24 hours by default), invalidated when reissued and consumed under a database
+row lock. Delivery uses SMTP with STARTTLS by default.
 
-## Input and output handling
+### Password reset
 
-- Server-side validation covers usernames, emails, passwords, titles, descriptions, coordinates,
-  URLs, ORCID format, roles, statuses, tags and upload metadata.
-- SQLAlchemy parameterizes queries; no user input is concatenated into SQL.
-- User-provided strings rendered inside custom HTML pass through `components.cards.esc()`.
+Reset tokens are random, hashed, single-use and expire after 60 minutes by
+default. Requests are rate-limited per account (3/hour) and per IP when
+available. Unknown addresses receive the same generic UI response and no email.
+A successful reset marks the email verified, revokes outstanding tokens and
+increments the session version. Weak new passwords are rejected before the
+token is consumed.
+
+### Abuse limits
+
+`login_attempts` is a database table, not process memory:
+
+- per-account login failures: 5 in 15 minutes, then a 15-minute lockout;
+- per-IP login failures: 50 in 15 minutes when a client IP is exposed;
+- password-reset requests: 3 per account/hour and 5 per IP/hour;
+- verification resends: 3 per account/hour and 5 per IP/hour;
+- registrations: 5 per IP/hour.
+
+**Important limitation:** per-IP controls depend on a trustworthy proxy header
+(`CF-Connecting-IP`, `X-Real-Ip` or `X-Forwarded-For`). Streamlit Community
+Cloud's exposed headers have not been verified to include a client IP. When no
+IP is available, only per-account/per-identity limits apply. Do not describe
+this as complete network-level DDoS protection.
+
+### Account deletion
+
+Deletion requires the current password and typing `DELETE` exactly. It
+anonymises the account row and profile, removes memberships, bookmarks,
+notifications and tokens, deactivates the account and preserves authored
+research with a stable pseudonymous attribution. The last active administrator
+cannot delete their account. Backups made before deletion can still contain the
+old personal data until they expire; this is documented in
+[PRIVACY.md](PRIVACY.md).
+
+## 4. Authorisation and private data
+
+Authorisation is centralised in `core/permissions.py` and enforced again in
+state-changing services; hiding a UI control is never the only control.
+
+- Private/draft repositories are visible only to their owner, collaborators and
+  administrators.
+- Public discovery always requires `visibility == "Public" AND
+  publication_status == "Published" AND is_deleted == False`.
+- `list_repositories()` never returns private/draft records; owner views use a
+  separate query.
+- Private contributions and documents require repository edit access.
+- Search and the assistant build their corpus from public, published,
+  non-deleted repositories only. Tests assert private text does not leak.
+- Knowledge-graph entities linked to non-public repositories are excluded from
+  public listings.
+- Repository deletion is soft and requires typing the exact title. Files are
+  retained.
+- Moderators can hide/restore comments and resolve reports; hidden content is
+  retained.
+- Administrators can view and manage private records as part of platform
+  administration. This is a deliberate, documented power, not an isolation
+  guarantee against the machine/provider administrator.
+
+## 5. Input, output and uploads
+
+- Server-side validation covers usernames, emails, passwords, titles,
+  descriptions, coordinates, URLs, ORCID format, roles, statuses, tags and
+  upload metadata.
+- SQLAlchemy parameterises queries; no user input is concatenated into SQL.
+- User-provided strings rendered inside custom HTML pass through
+  `components.cards.esc()`.
 - Streamlit Markdown does not enable raw HTML for user content by default.
 - Route names are checked against an explicit whitelist.
-- Unexpected exceptions show a generic message; details go only to the local log.
+- Unexpected exceptions show a generic message; details go only to the log.
 
-## File upload controls
+File controls:
 
-- Extension allowlist: PDF, DOCX, TXT, CSV, Markdown, PNG/JPEG/GIF/WebP/TIFF, MP4/WebM, GeoJSON,
-  GLB/glTF.
-- Declared MIME types must be compatible; simple magic-byte checks apply to PDF, DOCX, PNG, JPEG,
-  MP4 and GLB.
-- Per-file limit defaults to **50 MB**; the UI also limits how many files one form accepts.
-- Stored names are random UUIDs, with original names kept only as metadata.
-- Paths are resolved and checked against the upload root to block traversal.
+- Extension allowlist: PDF, DOCX, TXT, CSV, Markdown, PNG/JPEG/GIF/WebP/TIFF,
+  MP4/WebM, GeoJSON, GLB/glTF.
+- Declared MIME types must be compatible; magic-byte checks apply to PDF, DOCX,
+  PNG, JPEG, MP4 and GLB.
+- Per-file limit defaults to 50 MB; upload count and per-user storage limits are
+  configurable.
+- Stored names are random UUID-based keys; original names remain metadata.
+- Keys are normalised and checked for traversal. The local backend additionally
+  resolves paths and asserts containment under the upload root.
 - SHA-256 digests are stored for integrity checks.
-- Files are served through Streamlit image/download widgets, not executed or served by a general web
-  server. There is no script execution endpoint.
+- R2 objects are written with `CacheControl: private, max-age=0`; no public
+  bucket, public ACL or public object URL is created.
+- Downloads and previews are served by Streamlit after service-level permission
+  checks, not by a general-purpose web server.
 - Failed extraction is recorded and displayed; no placeholder text is invented.
 
-**Not implemented:** antivirus/malware scanning, content disarm and reconstruction, OCR, encryption at
-rest, copyright verification, cultural-heritage clearance or file provenance verification.
+**Not implemented:** antivirus/malware scanning, content disarm and
+reconstruction, OCR, client-side encryption, copyright verification,
+cultural-heritage clearance or file provenance verification. Do not upload
+malware or highly sensitive material.
 
-## Content integrity and moderation
+## 6. Data at rest and backups
 
-- Contributions start as **Unverified**. Review status can be changed only by repository editors.
-- Revisions are append-only; restoring old metadata creates a new revision.
-- Accepting a proposal records the decision but does not silently rewrite the research record.
-- Discussions support reports. Moderators can hide/restore comments and resolve/dismiss reports;
-  hidden comments are retained in the database.
-- Analytics distinguishes real from demonstration records in public views.
-- Demo records are labelled and removal targets only demo-flagged rows/accounts/files.
+- Local mode: `data/` contains SQLite, uploads, extracted text, audit records
+  and backups. It is not encrypted by OMNILOGY; protection depends on OS
+  account security, disk encryption and physical access control.
+- Production: metadata is in Neon PostgreSQL; uploads are in a private R2
+  bucket; backups are in a separate private R2 bucket. OMNILOGY does not add
+  client-side encryption, so it relies on provider transport/storage controls
+  and on keeping buckets private. R2 public access, custom domains and public
+  ACLs must remain disabled.
+- Production backup archives contain a logical database dump (including
+  password hashes, emails and private research) plus every managed file. They
+  are highly sensitive. Keep the backup bucket private, restrict API tokens to
+  the two buckets, rotate credentials, and never attach an archive to a public
+  issue.
+- Streamlit Cloud's filesystem is ephemeral. Never treat a local file in the
+  production container as durable; PostgreSQL and R2 are the sources of truth.
+- Neon Free includes a 6-hour point-in-time restore window (up to 1 GB of
+  changes) and one manual snapshot. R2/provider snapshots do not replace the
+  application's logical backup because they do not cover both stores
+  consistently.
 
-These are provenance and moderation aids. They do not verify scientific claims, citations, identity,
-ownership or legal rights.
+## 7. Monitoring and incident response
 
-## Data at rest and backups
+- `/settings` shows database latency/dialect/schema, object-storage health and
+  configuration issues to signed-in administrators.
+- Streamlit Cloud logs and provider dashboards are the external monitoring
+  surfaces. Free plans have limited retention; export relevant logs promptly.
+- There is no paging/on-call integration, intrusion detection, WAF or central
+  SIEM. Public deployment without at least provider alerts and a named operator
+  is not recommended.
 
-`data/` contains the SQLite database, uploads, extraction text, audit records and backups. It is
-**not encrypted** by OMNILOGY. Protection depends on Windows account security, disk encryption
-(BitLocker or similar), physical access control and safe backup handling.
+Suggested incident steps:
 
-Backups are ZIP files containing a consistent SQLite copy, managed uploads and restore instructions.
-They may contain private research, personal data and password hashes. Store and transfer them
-accordingly; the application does not upload them anywhere.
+1. Preserve logs and record UTC time, affected accounts and data categories.
+2. If credentials may be exposed, rotate the database password, R2 keys,
+   SMTP key, setup token and `OMNILOGY_SECRET_KEY`; redeploy.
+3. If account compromise is suspected, deactivate the account or change the
+   password (which increments `session_version` and revokes sessions).
+4. If the database is corrupted, stop writes, take a provider snapshot and
+   restore the newest verified logical backup into an empty database.
+5. Notify affected users and the relevant data-protection authority when the
+   operator's legal obligations require it. This project does not provide legal
+   advice.
 
-## Resource limits and denial-of-service posture
+## 8. Known security boundaries
 
-- Upload size/count limits, capped search corpus, capped document text and a bounded assistant
-  retrieval set reduce accidental resource exhaustion.
-- SQLite uses WAL and a busy timeout for local concurrency.
-- There is no internet-facing rate limiter, request queue, worker isolation or multi-tenant quota.
-- A malicious local authenticated user can still consume disk space within configured limits or
-  create many records.
-
-## Known security boundaries
-
-1. Local machine compromise defeats application controls.
+1. Provider/administrator compromise defeats application controls.
 2. Administrators can see private content and change roles.
-3. No email verification means account emails are self-asserted.
-4. No password reset means a lost administrator password requires offline database recovery.
-5. No antivirus or sandboxing for uploaded documents.
-6. No encryption at rest or encrypted backups.
-7. No 2FA, login throttling or account lockout.
-8. Lexical search/classification/assistant output can be wrong; it is not a security or factual
-   authority.
-9. Streamlit supplies the web/session layer. This build does not add a separate API gateway, custom
-   TLS or hardened production deployment.
-10. Content reports and audit logs are local and can be altered by someone with direct database or
-    filesystem access.
+3. No 2FA, SSO, WebAuthn or hardware-key support.
+4. No antivirus, sandbox detonation, OCR or content disarm.
+5. No client-side encryption or customer-managed keys.
+6. Per-IP rate limits are unverified on Streamlit Community Cloud; per-account
+   limits are the reliable control.
+7. No independent penetration test, fuzzing campaign or load test.
+8. Neon Free has no SLA and can suspend compute when quota is exhausted.
+9. Free-tier email has a 300/day limit and shared-IP deliverability; a
+   verification email can land in spam.
+10. Logical backups are point-in-time exercises, not continuous replication.
+    The free RPO depends on how often an operator runs a backup.
+11. Content reports and audit logs can be altered by someone with direct
+    database or filesystem access.
+12. The lexical assistant/classification/comparison output can be wrong; it is
+    not a security or factual authority.
 
-## Reporting a problem
+## 9. Reporting a problem
 
-This is a local project without a hosted security team. Preserve the local log
-(`data/logs/omnology.log`), record reproduction steps, and avoid attaching private research or
-passwords. Fixes should include a regression test where practical.
+This is a self-hosted project without a hosted security team. Preserve the
+application log (local `data/logs/omnology.log` or Streamlit Cloud logs), record
+reproduction steps, and avoid attaching private research, passwords, tokens or
+backup archives. Fixes should include a regression test where practical.

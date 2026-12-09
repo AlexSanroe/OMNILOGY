@@ -1,11 +1,15 @@
 # OMNILOGY Build Progress
 
 **Build date:** 2026-12-09  
-**Status:** functional local-first build complete through the 16 requested modules  
-**Target:** Windows 11, Python 3.11.9, Streamlit 1.68, SQLite, CPU-only, low-memory
+**Status:** 16-module local build complete; production transition implemented and locally
+verified; **not publicly deployed** because real provider accounts/credentials do not exist yet
+**Target:** Windows 11, Python 3.11.9, Streamlit 1.68, SQLite (development) and PostgreSQL 16
+(production), CPU-only, low-memory
 
 This record describes what was actually implemented and verified. It is not a claim that the
-application is a production-hardened or internet-facing service.
+application is publicly available, certified or free of defects. See
+[TESTING.md](TESTING.md) for the test evidence and [DEPLOYMENT.md](DEPLOYMENT.md) for the
+operator runbook.
 
 ---
 
@@ -15,22 +19,24 @@ application is a production-hardened or internet-facing service.
 |------|--------|
 | Isolated virtual environment | Complete: `.venv`, Python 3.11.9 |
 | Pinned dependencies | Complete: `requirements.txt`, verified installed versions |
-| SQLite/SQLAlchemy layer | Complete: 30 tables, WAL, foreign keys, session scope |
-| First-run schema creation | Complete: idempotent `init_db()`, `schema_meta` version 1 |
+| SQLite/SQLAlchemy layer | Complete: 30-table original schema, WAL, foreign keys, session scope |
+| Production PostgreSQL layer | Complete: PostgreSQL 16 + psycopg 3, pooled TLS engine, Alembic baseline, `schema_meta` v2 |
 | Central theme and logo | Complete: black/orange design system, original SVG mark, custom sidebar/header |
-| First-run administrator | Complete: no default credentials, password chosen at setup |
-| Local files and backups | Complete: managed paths, SHA-256, ZIP database + uploads |
-| Automated tests | Complete: 58 pytest tests passing, plus a 65-check UI-driven end-to-end probe |
-| Documentation | Complete: README, architecture, security, user guide, testing, this record |
+| First-run administrator | Complete: no default credentials, password chosen at setup, production setup token |
+| Local files and backups | Complete: managed paths, SHA-256, ZIP database + uploads; production logical JSONL + R2 |
+| Authentication recovery | Complete: email verification, reset, lockout, rate limits, session revocation, deletion |
+| Private object storage | Complete: local + R2 adapters, private cache headers, health probe |
+| Automated tests | Complete: 81 pytest tests (78 + 3 skipped locally; 81 on PostgreSQL), plus 65 E2E checks |
+| Documentation | Complete: README, architecture, security, privacy template, deployment, backup/recovery, provider evaluation, testing, this record |
 
 ## 2. Module status
 
 | # | Module | Status | Implementation summary | Test evidence |
 |---|--------|--------|------------------------|---------------|
-| 1 | Accounts and security | Complete | First-run admin, register/sign-in, bcrypt cost 12, roles, activation, password change, session timeout, audit log | `test_authentication.py` (6) |
+| 1 | Accounts and security | Complete | First-run admin + setup token, register/sign-in, bcrypt cost 12, roles, activation, password change, session timeout/version, email verification, password reset, lockout/rate limits, account deletion, audit log | `test_authentication.py` (6), `test_auth_production.py` (10) |
 | 2 | Research repositories | Complete | Create/edit, visibility, publish/archive, 21 non-technical domains, tags, collaborators, bookmarks, soft delete | `test_repositories_permissions.py` (10) |
 | 3 | Contributions | Complete | 20 evidence types, provenance/sources/rights, review status, private/public, revision-tracked lifecycle | `test_contributions_storage.py` (9) |
-| 4 | Documents | Complete | Allowlisted upload, signature checks, disk storage, SHA-256, local extraction, replace/retire/version | `test_documents_search.py` (6) |
+| 4 | Documents | Complete | Allowlisted upload, signature checks, local/R2 storage, SHA-256, local extraction, replace/retire/version | `test_documents_search.py` (6), `test_r2_storage.py` (4) |
 | 5 | Search and discovery | Complete | Public-only corpus, exact keyword + TF-IDF similarity labels, filters, pagination, disclosed expansion | `test_documents_search.py`; `test_classification_comparison.py` |
 | 6 | Classification | Complete | Transparent keyword evidence, confidence, supporting terms, heuristic disclaimer | `test_classification_comparison.py` (6) |
 | 7 | Comparison | Complete | 2–5 records, shared terms, pairwise lexical similarity, non-equivalence disclaimer | `test_classification_comparison.py` |
@@ -48,6 +54,11 @@ Additional completed surfaces: dashboard, global route shell, public landing/gue
 administrator user management, content moderation, backup/download, map visualisation and demo
 management.
 
+Production infrastructure (not a new research module): PostgreSQL/Alembic migrations, pooled
+connections, private R2 storage, email delivery, database-backed abuse limits, portable
+backup/restore CLI, production readiness gate, system-health panel, CI/backup workflow
+configuration.
+
 ## 3. Verification performed
 
 ### Automated tests
@@ -59,17 +70,29 @@ $env:PYTHONIOENCODING = "utf-8"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Recorded result:
+Recorded results for this build:
 
 ```text
-58 passed in 30.21s
+SQLite/local:   78 passed, 3 skipped in 48.71s
+PostgreSQL 16:  81 passed in 174.50s (0:02:54)
 ```
 
-The suite uses an isolated temporary data directory. It covers authentication, permissions/private
-isolation, repository lifecycle, documents/extraction, search, classification, comparison,
-revisions, forks, proposals, discussions/moderation, museum media, knowledge graph, analytics,
-demo removal, profiles/organisations, backups, notifications, storage safety and assistant
-retrieval.
+The 3 SQLite skips are PostgreSQL-only concurrency tests. The suite uses an isolated temporary
+data directory. It covers authentication, email verification/reset, rate limits, account deletion,
+permissions/private isolation, repository lifecycle, documents/extraction, search, classification,
+comparison, revisions, forks, proposals, discussions/moderation, museum media, knowledge graph,
+analytics, demo removal, profiles/organisations, backups, notifications, storage safety, R2
+adapters, production configuration and assistant retrieval.
+
+Additional production evidence:
+
+- `scripts/run_postgres_suite.py`: full suite against a real temporary PostgreSQL 16 server.
+- `scripts/verify_backup_restore.py`: production backup restored into a separate empty database,
+  document bytes/SHA-256 matched, second restore refused. Result: `BACKUP_RESTORE_OK`.
+- `test_r2_storage.py`: private object round trip, local temp copy, copy/delete, health probe and
+  traversal/size limits against an in-process S3-compatible server.
+- `test_concurrency.py`: parallel registration, exactly one successful token use, concurrent
+  failure counting on PostgreSQL.
 
 ### Static checks
 
@@ -189,29 +212,55 @@ after:  no demo data, no users, genuine-data paths untouched
 - Document preview, museum media and repository settings detail paths were exercised by the E2E
   probe and their wording/behaviour confirmed.
 
+Production-transition issues found and fixed:
+
+- Alembic left an `alembic_version` table after a test reset; initialisation now removes that
+  orphan bookkeeping table before rebuilding the baseline.
+- Verification/reset token consumption was read-then-write; it now uses a database row lock so a
+  single-use token cannot be claimed twice under concurrency.
+- An invalid new password consumed the reset token before validation; validation now runs first.
+- The production readiness gate ran after database initialisation; it now runs before it, so an
+  incomplete deployment cannot touch/migrate the database.
+- The Settings/footer copy still described a local-only filesystem in production; it now reflects
+  PostgreSQL/R2 and global/local mode.
+- Restore only checked for existing users; it now refuses any non-empty application table and
+  validates the manifest file count before writing rows.
+- Added CLI path bootstrapping so `python scripts/restore_backup.py` works from the repository
+  root on Windows.
+
 ## 5. Actual current data state
 
-- `data/database/omnology.db` exists and contains the **30-table schema**.
-- No user accounts exist yet.
-- No demonstration or genuine research records are loaded.
-- Therefore the next real launch correctly shows **first-run administrator setup**, not a default
-  login.
+- `data/database/omnology.db` exists. The local startup upgrade added the
+  `email_verified`/`session_version` columns and moved it to **schema version 2** without deleting
+  rows.
+- The database contains **32 application tables** after the local upgrade.
+- It currently contains one real administrator account and clearly labelled demonstration
+  accounts/repositories. Existing user data was preserved; no accounts, repositories or files were
+  removed during validation.
+- Because accounts already exist, the local app opens the sign-in/landing flow rather than first-run
+  setup. A fresh empty database still shows first-run setup.
+- No production Neon/R2 store has been created.
 
 ## 6. Honest limitations
 
-1. Local single-machine app; not hardened for public internet exposure.
-2. No email verification, password reset, 2FA, login rate limiting or account lockout.
-3. No OCR, antivirus scanning, encryption at rest or encrypted backups.
-4. Search/classification/comparison/assistant are transparent lexical tools; they do not establish
+1. No public deployment exists yet: real Streamlit Cloud, Neon, R2 and Brevo accounts/credentials
+   are absent. The app is not publicly available.
+2. No independent penetration test, load test, cross-browser automation, accessibility
+   certification, SOC 2/ISO audit or uptime measurement. The E2E probe uses Streamlit's harness,
+   not a real browser.
+3. Free-tier availability is bounded by Streamlit hibernation/resource limits, Neon scale-to-zero
+   and quotas, R2's 10 GB storage allowance and Brevo's 300/day email cap. No SLA on the free
+   plans.
+4. Per-IP auth limits depend on a trustworthy proxy header; Streamlit Community Cloud's exposed
+   client IP is unverified. Per-account limits are reliable.
+5. No OCR, antivirus scanning, client-side encryption, encrypted backup archives, 2FA, SSO or
+   custom WAF.
+6. Administrators can access private records for administration.
+7. Search/classification/comparison/assistant are transparent lexical tools; they do not establish
    scientific truth, plagiarism, ownership or citation validity.
-5. Administrators can access private records for administration.
-6. No cross-browser automation, load testing or penetration testing. The UI-driven probe runs in
-   Streamlit's test harness, not a real browser; a live browser check was performed manually.
-7. SQLite is not a multi-server/high-concurrency database.
 8. User research content is unverified by design; provenance and review labels are workflow aids.
-9. The **65-check end-to-end probe is rigorous for the workflows it covers, but no finite test
-   suite can prove the absence of every possible defect**. Treat the build as complete and verified
-   for its documented local, single-machine scope.
+9. The suite and 65-check probe are rigorous for the workflows they cover, but no finite test suite
+   can prove the absence of every possible defect.
 
 ## 7. Run and verify
 
@@ -222,3 +271,31 @@ after:  no demo data, no users, genuine-data paths untouched
 Open <http://localhost:8501> and follow first-run setup. For the full workflow see
 [USER_GUIDE.md](USER_GUIDE.md); for the security boundary see [SECURITY.md](SECURITY.md); for test
 scope see [TESTING.md](TESTING.md).
+
+## 8. Production transition (2026-12-09)
+
+Implemented and locally verified:
+
+| Area | Delivered | Evidence |
+|------|-----------|----------|
+| PostgreSQL | psycopg 3, pooled TLS engine, health check, Alembic baseline under a transaction-scoped advisory lock, schema v2 | 81 tests on real PostgreSQL 16; 32 application tables + `alembic_version` |
+| Authentication | Email verification, password reset, hashed single-use tokens with row locks, session versioning, lockout and DB-backed limits, setup-token first-run gate | `test_auth_production.py` (10), `test_concurrency.py` (3) |
+| Account lifecycle | Password-verified deletion, anonymisation, research retention, last-admin protection | `test_auth_production.py` |
+| Storage | Local + private R2 backends, path/size validation, temp-file downloads, private cache headers, health probe | `test_r2_storage.py` (4) |
+| Email | SMTP/STARTTLS delivery, console transport only for local/test, production refusal of console | Auth tests mock delivery; no real provider delivery claimed |
+| Backups | Production JSONL + uploads ZIP, manifest, private R2 backup upload, empty-database restore CLI, sequence reset, non-empty/file-count protection | `verify_backup_restore.py` → `BACKUP_RESTORE_OK`; `test_production_backup.py` |
+| Deployment guard | Production refuses to start without PostgreSQL, TLS, R2, HTTPS, SMTP/STARTTLS, secret key, backup bucket; first run requires setup token | `test_production_config.py` (4) |
+| Operations UI | Verification status, deletion, backup text, database/storage health, configuration warnings | E2E/settings smoke; `views/settings.py` |
+| Docs/config | `.env.example`, deployment, backup/recovery, privacy template, provider evaluation, CI/backup workflows | This documentation set |
+| Zero-budget providers | Streamlit Community Cloud, Neon Free, R2 Free, Brevo Free limits checked against current public docs | [PROVIDER_EVALUATION.md](PROVIDER_EVALUATION.md) |
+
+Not delivered / not claimed:
+
+- A public URL or a live provider deployment.
+- Real cloud email delivery, real R2 integration or real Neon connection.
+- GitHub Actions execution of CI/backup workflows.
+- Paid upgrades, custom domains, SLAs or provider support.
+- Legal review of the privacy template or terms of service.
+
+The production transition is therefore **implemented, locally verified and ready for a
+credentialed deployment**, not publicly launched.

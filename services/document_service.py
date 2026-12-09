@@ -11,7 +11,7 @@ from config.constants import PREVIEWABLE_IMAGES, TEXT_EXTRACTABLE
 from config.settings import MAX_UPLOAD_BYTES
 from core.logging_config import logger
 from core.permissions import can_edit_repository, can_view_repository, require
-from core.storage import delete_stored_file, read_file_bytes, resolve_stored_path, save_file
+from core.storage import delete_stored_file, local_copy, read_file_bytes, save_file
 from core.utilities import utcnow
 from core.validation import ValidationError, clean_text
 from database.models import DocumentExtraction, Repository, ResearchContribution, ResearchDocument, User
@@ -23,14 +23,13 @@ MAX_PDF_PAGES = 500
 
 def extract_text(relative_path: str, extension: str) -> tuple[str, int | None, str, str | None]:
     """Return text, page count, method, error. Never executes uploaded content."""
-    path = resolve_stored_path(relative_path)
     ext = extension.lower()
     try:
         if ext == "pdf":
             import fitz  # PyMuPDF, lazy import keeps startup light
             parts: list[str] = []
             total = 0
-            with fitz.open(path) as pdf:
+            with local_copy(relative_path) as path, fitz.open(path) as pdf:
                 page_count = len(pdf)
                 if pdf.needs_pass:
                     return "", page_count, "pymupdf", "PDF is password protected; text was not extracted."
@@ -44,13 +43,14 @@ def extract_text(relative_path: str, extension: str) -> tuple[str, int | None, s
             return "\n\n".join(parts)[:MAX_EXTRACT_CHARS], page_count, "pymupdf", None
         if ext == "docx":
             from docx import Document
-            document = Document(str(path))
-            parts = [p.text for p in document.paragraphs if p.text.strip()]
-            for table in document.tables[:50]:
-                for row in table.rows[:500]:
-                    cells = [cell.text.strip() for cell in row.cells]
-                    if any(cells):
-                        parts.append(" | ".join(cells))
+            with local_copy(relative_path) as path:
+                document = Document(str(path))
+                parts = [p.text for p in document.paragraphs if p.text.strip()]
+                for table in document.tables[:50]:
+                    for row in table.rows[:500]:
+                        cells = [cell.text.strip() for cell in row.cells]
+                        if any(cells):
+                            parts.append(" | ".join(cells))
             text = "\n".join(parts)
             return text[:MAX_EXTRACT_CHARS], None, "python-docx", None
         if ext in {"txt", "csv", "md"}:
@@ -289,8 +289,7 @@ def render_preview(document: ResearchDocument) -> tuple[bytes | None, str]:
     if document.extension == "pdf":
         try:
             import fitz
-            path = resolve_stored_path(document.relative_path)
-            with fitz.open(path) as pdf:
+            with local_copy(document.relative_path) as path, fitz.open(path) as pdf:
                 if pdf.needs_pass or len(pdf) == 0:
                     return None, "unavailable"
                 page = pdf[0]
@@ -310,11 +309,7 @@ def document_text(document: ResearchDocument) -> str:
 
 def verify_file_integrity(document: ResearchDocument) -> bool:
     try:
-        path = resolve_stored_path(document.relative_path)
-        digest = hashlib.sha256()
-        with open(path, "rb") as handle:
-            while chunk := handle.read(1024 * 1024):
-                digest.update(chunk)
-        return digest.hexdigest() == document.sha256
-    except (FileNotFoundError, OSError):
+        data = read_file_bytes(document.relative_path, max_bytes=MAX_UPLOAD_BYTES * 2)
+        return hashlib.sha256(data).hexdigest() == document.sha256
+    except (FileNotFoundError, OSError, ValidationError):
         return False

@@ -1,6 +1,12 @@
-"""Managed, path-safe storage for research files and local backups."""
+"""Managed, path-safe storage for research files and local backups.
+
+Files are addressed by relative POSIX keys. A local backend is used for
+development; a private Cloudflare R2 backend is used in production. Permission
+checks always happen before these functions are called by services.
+"""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import sqlite3
@@ -8,14 +14,14 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
 
 from config.settings import MAX_UPLOAD_BYTES, settings
 from core.logging_config import logger
+from core.storage_backends import LocalStorageBackend, normalize_key, storage_backend
 from core.utilities import new_uuid, utcnow
 from core.validation import (
     ValidationError,
-    ensure_within_directory,
     validate_extension,
     validate_file_size,
 )
@@ -30,7 +36,7 @@ class StoredFile:
     mime_type: str
     size_bytes: int
     sha256: str
-    absolute_path: Path
+    absolute_path: Path | None
 
 
 def _read_upload(file_obj: BinaryIO | bytes, max_bytes: int) -> bytes:
@@ -75,33 +81,29 @@ def save_file(
     repository_uuid: str,
     max_bytes: int | None = None,
 ) -> StoredFile:
-    """Write a validated upload to a managed path using a random stored name."""
+    """Write a validated upload to a managed key using a random stored name."""
     max_bytes = max_bytes or MAX_UPLOAD_BYTES
     display_name, extension = validate_extension(filename, mime_type)
     data = _read_upload(file_obj, max_bytes)
     _validate_signature(data, extension)
 
     now = utcnow()
-    relative_dir = Path(repository_uuid) / now.strftime("%Y") / now.strftime("%m")
-    absolute_dir = settings.upload_dir / relative_dir
-    absolute_dir.mkdir(parents=True, exist_ok=True)
     stored_name = f"{new_uuid()}.{extension}"
-    absolute_path = ensure_within_directory(settings.upload_dir, absolute_dir / stored_name)
+    relative_path = normalize_key(
+        f"{repository_uuid}/{now.strftime('%Y')}/{now.strftime('%m')}/{stored_name}"
+    )
+    backend = storage_backend()
+    backend.put_bytes(relative_path, data)
 
-    digest = hashlib.sha256()
-    digest.update(data)
-    with open(absolute_path, "wb") as handle:
-        handle.write(data)
-
-    rel = absolute_path.relative_to(settings.upload_dir).as_posix()
+    absolute_path = backend.local_path(relative_path) if isinstance(backend, LocalStorageBackend) else None
     return StoredFile(
         original_name=display_name,
         stored_name=stored_name,
-        relative_path=rel,
+        relative_path=relative_path,
         extension=extension,
         mime_type=(mime_type or "").split(";")[0] or _mime_for(extension),
         size_bytes=len(data),
-        sha256=digest.hexdigest(),
+        sha256=hashlib.sha256(data).hexdigest(),
         absolute_path=absolute_path,
     )
 
@@ -114,26 +116,32 @@ def _mime_for(extension: str) -> str:
 
 
 def resolve_stored_path(relative_path: str) -> Path:
-    candidate = settings.upload_dir / Path(relative_path)
-    resolved = ensure_within_directory(settings.upload_dir, candidate)
-    if not resolved.exists() or not resolved.is_file():
-        raise FileNotFoundError("The stored file is missing.")
-    return resolved
+    """Return a local path. Only valid for the local backend; see local_copy."""
+    return storage_backend().local_path(relative_path)
+
+
+@contextlib.contextmanager
+def local_copy(relative_path: str) -> Iterator[Path]:
+    """Yield a temporary local path for extraction/preview, then clean up.
+
+    Local files are yielded in place. R2 files are downloaded to a private
+    application temp directory and deleted immediately after use.
+    """
+    backend = storage_backend()
+    if hasattr(backend, "local_copy"):
+        with backend.local_copy(relative_path) as path:
+            yield path
+    else:
+        yield backend.local_path(relative_path)
 
 
 def read_file_bytes(relative_path: str, max_bytes: int | None = None) -> bytes:
-    path = resolve_stored_path(relative_path)
-    if max_bytes is not None and path.stat().st_size > max_bytes:
-        raise ValidationError("File is too large to display.")
-    with open(path, "rb") as handle:
-        return handle.read()
+    return storage_backend().get_bytes(relative_path, max_bytes=max_bytes)
 
 
 def delete_stored_file(relative_path: str) -> bool:
     try:
-        path = resolve_stored_path(relative_path)
-        path.unlink(missing_ok=True)
-        return True
+        return storage_backend().delete(relative_path)
     except (FileNotFoundError, ValidationError, OSError) as exc:
         logger.warning("Could not remove stored file: %s", type(exc).__name__)
         return False
@@ -141,24 +149,21 @@ def delete_stored_file(relative_path: str) -> bool:
 
 def copy_file_to_repository(relative_path: str, repository_uuid: str) -> tuple[str, str, int, str]:
     """Copy a stored file into another repository; returns metadata tuple."""
-    source = resolve_stored_path(relative_path)
-    extension = source.suffix.lstrip(".").lower()
+    extension = Path(normalize_key(relative_path)).suffix.lstrip(".").lower()
     now = utcnow()
-    rel_dir = Path(repository_uuid) / now.strftime("%Y") / now.strftime("%m")
-    target_dir = settings.upload_dir / rel_dir
-    target_dir.mkdir(parents=True, exist_ok=True)
     stored_name = f"{new_uuid()}.{extension}"
-    target = ensure_within_directory(settings.upload_dir, target_dir / stored_name)
-    digest = hashlib.sha256()
-    with open(source, "rb") as src, open(target, "wb") as dst:
-        while chunk := src.read(1024 * 1024):
-            dst.write(chunk)
-            digest.update(chunk)
-    return target.relative_to(settings.upload_dir).as_posix(), stored_name, target.stat().st_size, digest.hexdigest()
+    target_key = normalize_key(
+        f"{repository_uuid}/{now.strftime('%Y')}/{now.strftime('%m')}/{stored_name}"
+    )
+    size, digest = storage_backend().copy(relative_path, target_key)
+    return target_key, stored_name, size, digest
 
 
 def create_backup() -> Path:
-    """Create a portable ZIP containing a consistent SQLite copy and uploads."""
+    """Create a portable ZIP for local use, or a production logical backup."""
+    if settings.is_postgres or settings.storage_backend != "local":
+        from core.production_backup import create_production_backup
+        return create_production_backup()
     timestamp = utcnow().strftime("%Y%m%d_%H%M%S")
     target = settings.backup_dir / f"omnology_backup_{timestamp}.zip"
     temp_fd, temp_name = tempfile.mkstemp(suffix=".db", dir=settings.backup_dir)

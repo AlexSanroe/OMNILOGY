@@ -5,6 +5,7 @@ import zipfile
 
 import pytest
 
+from config.settings import settings
 from core.storage import (
     create_backup,
     read_file_bytes,
@@ -154,6 +155,11 @@ def test_backup_archive_contains_database_copy_and_manifest(session, user):
     assert archive_path.is_file()
     with zipfile.ZipFile(archive_path) as archive:
         names = set(archive.namelist())
-        assert "database/omnology.db" in names
         assert "BACKUP_INFO.txt" in names
-        assert "OMNILOGY local backup" in archive.read("BACKUP_INFO.txt").decode("utf-8")
+        if settings.is_postgres or settings.storage_backend != "local":
+            assert "database/rows.jsonl" in names
+            assert "database/manifest.json" in names
+            assert "OMNILOGY production backup" in archive.read("BACKUP_INFO.txt").decode("utf-8")
+        else:
+            assert "database/omnology.db" in names
+            assert "OMNILOGY local backup" in archive.read("BACKUP_INFO.txt").decode("utf-8")

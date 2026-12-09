@@ -6,11 +6,13 @@ from sqlalchemy import select
 
 from components.cards import badge, empty_state, esc, page_header, section_title
 from config.constants import ROLES
-from core.authentication import audit
+from config.settings import settings
+from core.authentication import audit, delete_account, end_session, start_session
 from core.permissions import can_moderate, is_administrator
 from core.storage import create_backup, list_backups
 from core.utilities import format_date, human_size, utcnow
-from database.connection import SessionLocal, session_scope
+from database.connection import SessionLocal, database_health, session_scope
+from database.initialization import database_status
 from database.models import ContentReport, Organization, OrganizationMember, User, UserProfile
 from services.collaboration_service import list_reports, resolve_report
 from services.demo_service import demo_data_present, remove_demo_data, seed_demo_data
@@ -22,7 +24,7 @@ def render(user) -> None:
         st.warning("Sign in to manage account settings.")
         return
     page_header("Settings", "Account, security and administration",
-                "All changes are applied to the local OMNILOGY database on this computer.")
+                "Account, privacy and platform settings for this OMNILOGY deployment.")
     with SessionLocal() as session:
         db_user = session.get(User, user.id)
         profile = session.get(UserProfile, user.id)
@@ -32,6 +34,7 @@ def render(user) -> None:
         role = db_user.role if db_user else user.role
         username = db_user.username if db_user else user.username
         email = db_user.email if db_user else ""
+        email_verified = bool(db_user.email_verified) if db_user else False
         created_at = db_user.created_at if db_user else None
         last_login = db_user.last_login_at if db_user else None
         profile_values = {
@@ -53,7 +56,7 @@ def render(user) -> None:
     with tabs[0]:
         _profile_tab(user, profile_values, memberships)
     with tabs[1]:
-        _security_tab(user, username, email, role, created_at, last_login)
+        _security_tab(user, username, email, email_verified, role, created_at, last_login)
     idx = 2
     if is_administrator(user):
         with tabs[idx]:
@@ -136,8 +139,8 @@ def _profile_tab(user, values, memberships) -> None:
         st.caption("Join an organization before selecting it as your primary affiliation.")
 
 
-def _security_tab(user, username, email, role, created_at, last_login) -> None:
-    section_title("Account", "Local identity")
+def _security_tab(user, username, email, email_verified, role, created_at, last_login) -> None:
+    section_title("Account", "Identity and verification")
     st.markdown(
         f"""
         <div class="omni-card">
@@ -145,7 +148,8 @@ def _security_tab(user, username, email, role, created_at, last_login) -> None:
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;font-size:.84rem">
             <div><span style="color:#8F8F97">Username</span><br>{esc(username)}</div>
             <div><span style="color:#8F8F97">Role</span><br>{esc(role.replace('_', ' ').title())}</div>
-            <div><span style="color:#8F8F97">Email</span><br>{esc(email)}</div>
+            <div><span style="color:#8F8F97">Email</span><br>{esc(email)}<br>
+              <span class="omni-badge">{'Verified' if email_verified else 'Not verified'}</span></div>
             <div><span style="color:#8F8F97">Created</span><br>{esc(format_date(created_at, True))}</div>
             <div><span style="color:#8F8F97">Last sign-in</span><br>{esc(format_date(last_login, True) if last_login else 'First session')}</div>
           </div>
@@ -153,6 +157,12 @@ def _security_tab(user, username, email, role, created_at, last_login) -> None:
         """,
         unsafe_allow_html=True,
     )
+    if not email_verified:
+        st.warning("Your email address is not verified. Verify it to protect account recovery.")
+        if st.button("Verify email address", key="verify_email_btn"):
+            st.query_params.clear()
+            st.query_params["page"] = "verify"
+            st.rerun()
     section_title("Change password", "bcrypt password hashing")
     with st.form("password_form"):
         current = st.text_input("Current password", type="password")
@@ -164,11 +174,45 @@ def _security_tab(user, username, email, role, created_at, last_login) -> None:
         try:
             with session_scope() as session:
                 update_password(session, user, current, new, confirmation)
+            with SessionLocal() as session:
+                fresh = session.get(User, user.id)
+                session.expunge(fresh)
+            start_session(fresh)
             audit("password_changed", user_id=user.id, entity_type="user", entity_id=user.id)
-            st.success("Password changed.")
+            st.success("Password changed. Other sessions have been signed out.")
         except Exception as exc:
             st.error(str(exc))
-    st.caption("Passwords are hashed with bcrypt and are never stored, logged or displayed in plain text.")
+    st.caption("Passwords are hashed with bcrypt and are never stored, logged or displayed in plain text. "
+               "Changing your password signs out every other browser session.")
+
+    section_title("Delete account", "Permanent privacy action")
+    st.caption("Deleting your account erases your profile, avatar, memberships, bookmarks and notifications. "
+               "Public research records you authored remain attributable to an anonymised “Deleted contributor” "
+               "so that provenance and citations are not falsified. This action cannot be undone.")
+    with st.expander("Delete my account permanently"):
+        with st.form("delete_account_form"):
+            delete_password = st.text_input("Current password", type="password",
+                                            key="delete_account_password")
+            delete_confirmation = st.text_input("Type DELETE to confirm", key="delete_account_confirm")
+            delete_checked = st.checkbox(
+                "I understand that my account cannot be recovered and my profile data will be erased.",
+                key="delete_account_checked",
+            )
+            if st.form_submit_button("Delete account permanently", type="primary"):
+                if not delete_checked:
+                    st.error("Confirm that you understand this action cannot be undone.")
+                else:
+                    try:
+                        with session_scope() as session:
+                            delete_account(session, user, delete_password, delete_confirmation)
+                        audit("account_deleted", user_id=user.id, entity_type="user", entity_id=user.id,
+                              details="Self-service account deletion and anonymisation.")
+                        end_session()
+                        st.session_state.pop("guest_view", None)
+                        st.query_params.clear()
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(str(exc))
 
 
 def _admin_tab(user) -> None:
@@ -209,9 +253,14 @@ def _admin_tab(user) -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(f"Demonstration data could not be loaded: {exc}")
-    section_title("Backup", "SQLite database + managed uploads")
-    st.caption("Create a portable ZIP containing a consistent copy of the database and managed files. "
-               "Backups are written to data/backups and never leave this computer automatically.")
+    section_title("Backup", "Portable database + private files archive")
+    if settings.is_postgres or settings.storage_backend != "local":
+        st.caption("Create a private ZIP containing a logical database dump and all managed files. "
+                   "It is stored locally for download and copied to the private backup bucket when configured. "
+                   "This archive contains personal data; keep it private.")
+    else:
+        st.caption("Create a portable ZIP containing a consistent SQLite copy and managed files. "
+                   "Backups are written to data/backups and never leave this computer automatically.")
     if st.button("Create backup now", type="primary", key="create_backup_btn"):
         try:
             path = create_backup()
@@ -237,6 +286,25 @@ def _admin_tab(user) -> None:
              for path in backups[-8:]],
             use_container_width=True, hide_index=True,
         )
+
+    section_title("System health", "Database, storage and configuration")
+    health = database_health()
+    status = database_status()
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Database", "Online" if health["ok"] else "Unavailable", f"{health['latency_ms']} ms")
+    c2.metric("Engine", health["dialect"], f"schema v{status['schema_version']}")
+    c3.metric("Tables", status["table_count"], "managed schema")
+    try:
+        from core.storage_backends import storage_health
+        storage_ok, storage_note = storage_health()
+    except Exception:
+        storage_ok, storage_note = False, "check failed"
+    c4.metric("Object storage", "Online" if storage_ok else "Unavailable", storage_note)
+    st.caption(f"Environment: {settings.environment} · Storage backend: {settings.storage_backend} · "
+               f"Email transport: {settings.email_transport} · Upload limit: {settings.max_upload_mb} MB")
+    for issue in (settings.production_issues() if settings.is_production else []):
+        st.warning(issue)
+
     section_title("User administration", "Roles and account status")
     with SessionLocal() as session:
         users = list(session.scalars(select(User).order_by(User.username)).all())
@@ -275,8 +343,8 @@ def _admin_tab(user) -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(str(exc))
-    st.caption("Deactivating an account blocks sign-in. It does not erase research records; deletion is "
-               "deliberately not offered through this interface in order to preserve provenance.")
+    st.caption("Deactivating an account blocks sign-in without erasing research records. Users can delete their "
+               "own account from Settings → Security; deletion anonymises the profile while preserving provenance.")
 
 
 def _moderation_tab(user) -> None:

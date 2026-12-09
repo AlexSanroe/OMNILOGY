@@ -1,5 +1,5 @@
-# OMNILOGY runtime and test dependencies
-# Verified on Python 3.11.9 / Windows 11 on 2026-12-08.
+# OMNILOGY runtime dependencies
+# Verified on Python 3.11.9 / Windows 11 on 2026-12-09.
 
 streamlit==1.68.0
 SQLAlchemy==2.1.10
@@ -15,6 +15,11 @@ streamlit-folium==0.28.1
 bcrypt==5.1.0
 python-dotenv==1.2.4
 Pillow==13.0.0
+
+# Production database, migrations and private object storage.
+psycopg[binary]==3.3.10
+alembic==1.20.1
+boto3==1.44.21
 
 # Required to run the automated suite.
 pytest==9.2.0

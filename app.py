@@ -23,13 +23,29 @@ st.set_page_config(
 st.markdown(GLOBAL_CSS, unsafe_allow_html=True)
 
 
+if settings.is_production:
+    _issues = settings.production_issues()
+    if _issues:
+        st.error("This deployment is not fully configured for production and is intentionally locked.")
+        for _issue in _issues:
+            st.caption(f"• {_issue}")
+        st.stop()
+
+
 @st.cache_resource(show_spinner=False)
 def _prepare_database() -> bool:
     init_db()
     return True
 
 
-_prepare_database()
+try:
+    _prepare_database()
+except Exception:
+    from core.logging_config import logger
+    logger.exception("Database initialization failed")
+    st.error("The research database is temporarily unavailable. Please try again shortly.")
+    st.caption("If you operate this deployment, check the database service and application logs.")
+    st.stop()
 
 with SessionLocal() as _session:
     _has_users = users_exist(_session)
@@ -37,6 +53,18 @@ with SessionLocal() as _session:
 if not _has_users:
     from views.auth import render_first_run
     render_first_run()
+    st.stop()
+
+_requested = st.query_params.get("page", "")
+if isinstance(_requested, (list, tuple)):
+    _requested = _requested[0] if _requested else ""
+if _requested == "verify":
+    from views.auth import render_verify
+    render_verify()
+    st.stop()
+if _requested == "reset":
+    from views.auth import render_reset
+    render_reset()
     st.stop()
 
 current_user = get_current_user()
@@ -120,11 +148,13 @@ except Exception:  # show a safe error without secrets or stack traces
     st.error("Something went wrong while loading this page. The error was logged locally.")
     st.caption("Try refreshing the page. If the problem continues, consult data/logs/omnology.log.")
 
+_storage_label = "Private object storage" if settings.storage_backend == "r2" else "Local managed files"
+_host_label = "Global research network" if settings.is_production else "Local research network"
 st.markdown(
     f"""
     <div class="omni-footer">
       <span><b style="color:#A7A7AD">OMNILOGY</b> · One World. Infinite Discoveries.</span>
-      <span>Local research network · Files preserved on this computer · {settings.environment}</span>
+      <span>{_host_label} · {_storage_label} · {settings.environment}</span>
     </div>
     """,
     unsafe_allow_html=True,

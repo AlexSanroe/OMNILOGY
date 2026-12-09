@@ -1,0 +1,48 @@
+name: Production backup
+
+# Manual by design: enabling a schedule must be a deliberate operator decision
+# after every secret below is configured. See docs/BACKUP_RECOVERY.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OMNILOGY_ENV: production
+      OMNILOGY_DATABASE_URL: ${{ secrets.OMNILOGY_DATABASE_URL }}
+      OMNILOGY_DATABASE_SSL: require
+      OMNILOGY_STORAGE_BACKEND: r2
+      OMNILOGY_R2_ACCOUNT_ID: ${{ secrets.OMNILOGY_R2_ACCOUNT_ID }}
+      OMNILOGY_R2_ACCESS_KEY_ID: ${{ secrets.OMNILOGY_R2_ACCESS_KEY_ID }}
+      OMNILOGY_R2_SECRET_ACCESS_KEY: ${{ secrets.OMNILOGY_R2_SECRET_ACCESS_KEY }}
+      OMNILOGY_R2_BUCKET: ${{ secrets.OMNILOGY_R2_BUCKET }}
+      OMNILOGY_BACKUP_R2_BUCKET: ${{ secrets.OMNILOGY_BACKUP_R2_BUCKET }}
+      OMNILOGY_SECRET_KEY: ${{ secrets.OMNILOGY_SECRET_KEY }}
+      OMNILOGY_PUBLIC_BASE_URL: ${{ secrets.OMNILOGY_PUBLIC_BASE_URL }}
+      OMNILOGY_EMAIL_TRANSPORT: smtp
+      OMNILOGY_REQUIRE_EMAIL_VERIFICATION: "true"
+      OMNILOGY_SMTP_HOST: ${{ secrets.OMNILOGY_SMTP_HOST }}
+      OMNILOGY_SMTP_PORT: "587"
+      OMNILOGY_SMTP_USERNAME: ${{ secrets.OMNILOGY_SMTP_USERNAME }}
+      OMNILOGY_SMTP_PASSWORD: ${{ secrets.OMNILOGY_SMTP_PASSWORD }}
+      OMNILOGY_SMTP_SENDER: ${{ secrets.OMNILOGY_SMTP_SENDER }}
+      OMNILOGY_SMTP_STARTTLS: "true"
+      OMNILOGY_SETUP_TOKEN: ${{ secrets.OMNILOGY_SETUP_TOKEN }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Create and upload private backup
+        run: python scripts/run_production_backup.py --data-dir "$RUNNER_TEMP/omnology-backup"

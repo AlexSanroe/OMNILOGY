@@ -2,17 +2,18 @@
 
 **One World. Infinite Discoveries.**
 
-OMNILOGY is a local-first, **global research knowledge repository for non-technical
-disciplines** — not a software-development, source-code or engineering-project platform. It is
-built with Streamlit and SQLite for documenting humanity, history, life and the natural world on a
-single low-resource computer: no Docker, Node, PostgreSQL, GPU, cloud account or paid AI service is
-required. It is intended for researchers, students, institutions, museums, independent contributors
-and anyone documenting knowledge across archaeology, natural history, biodiversity, cultural
-heritage and related fields.
+OMNILOGY is a research knowledge repository for **non-technical disciplines** — not a
+software-development, source-code or engineering-project platform. It is built with Streamlit and
+supports two configurations:
 
-The application is functional and tested locally. It stores research records in SQLite, keeps
-uploaded files on disk, enforces repository permissions server-side, and clearly labels all
-fictional demonstration content.
+- **Local-first development:** SQLite and managed local files on one low-resource computer.
+- **Production profile:** PostgreSQL, private Cloudflare R2 object storage, HTTPS, email
+  verification, password reset, database-backed abuse limits and portable backups.
+
+The production profile is implemented and locally verified. **There is no public OMNILOGY URL yet**:
+real Streamlit Community Cloud, Neon, Cloudflare R2 and Brevo credentials have not been supplied, so
+the app has not been deployed. The application deliberately locks itself when production
+configuration is incomplete.
 
 > **Research integrity:** user submissions are unverified by default. OMNILOGY records provenance,
 > review status and revision history; it does not establish scientific truth, verify citations, or
@@ -20,7 +21,7 @@ fictional demonstration content.
 
 ---
 
-## Quick start (Windows)
+## Quick start (local, Windows)
 
 Prerequisites: **Python 3.11** (verified with 3.11.9). From PowerShell in the project folder:
 
@@ -35,20 +36,50 @@ python -m streamlit run app.py --server.address 127.0.0.1
 
 Open <http://localhost:8501>.
 
-If `py` is unavailable, use `python -m venv .venv`. No `.env` file or database is required on first
-run: OMNILOGY creates its data directories and schema automatically. To customise limits, copy
-`.env.example` to `.env`.
+No `.env`, cloud account or database server is required for local use. OMNILOGY creates its data
+directories and schema automatically. To customise limits, copy `.env.example` to `.env`.
 
-### First launch
+### First launch on an empty database
 
-1. OMNILOGY detects that no accounts exist and shows the secure first-run setup.
+1. OMNILOGY detects that no accounts exist and shows secure first-run setup.
 2. Choose the first administrator's username, display name, email and password.
 3. The password must be at least 12 characters with upper case, lower case, a number and a symbol.
-4. Demonstration data is optional and enabled by default. It is fictional, labelled **DEMONSTRATION**
-   everywhere, and can be removed later from **Settings → Administration** without deleting genuine
-   records.
+4. Demonstration data is optional, fictional, labelled **DEMONSTRATION** everywhere, and removable
+   later from **Settings → Administration** without deleting genuine records.
 
 There is **no default password** and no credential is hard-coded.
+
+---
+
+## Production deployment
+
+The zero-budget reference stack is:
+
+| Layer | Provider |
+|-------|----------|
+| App hosting | Streamlit Community Cloud |
+| PostgreSQL | Neon Free |
+| Private uploads + backups | Cloudflare R2 Free |
+| Verification/reset email | Brevo Free (SMTP) |
+| Source/CI/optional backup | GitHub |
+
+Read the full runbook: **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**. It covers Neon pooling/TLS,
+private R2 buckets and API tokens, Brevo sender verification, the exact Streamlit secrets template,
+first-run setup-token handling, post-deploy verification, backup and rollback.
+
+Production startup is fail-closed. If PostgreSQL, R2, HTTPS public URL, SMTP, a 32+ character
+secret key or the private backup bucket is missing, the app shows the blocking issues and stops
+before initialising the database. First-run administrator creation additionally requires
+`OMNILOGY_SETUP_TOKEN`.
+
+### Current status
+
+- Production code, migrations, storage abstraction, authentication flows, backup/restore CLI,
+  readiness guard and documentation are implemented.
+- The full suite passes locally on SQLite and on a real PostgreSQL 16 server.
+- The R2 adapter is tested against a real S3-compatible server, not a live Cloudflare account.
+- Email delivery is tested through mocks/console, not a live Brevo account.
+- No public deployment, provider credentials, live email delivery or cloud backup exists yet.
 
 ---
 
@@ -56,16 +87,16 @@ There is **no default password** and no credential is hard-coded.
 
 | # | Module | Working capability |
 |---|--------|--------------------|
-| 1 | Accounts and security | First-run administrator setup, sign-in by username/email, self-registration, bcrypt hashes, session timeout, password changes, roles, activation/deactivation, local audit log |
+| 1 | Accounts and security | First-run admin + setup token, register/sign-in, bcrypt cost 12, roles, activation, password change, session timeout/version, email verification, password reset, lockout/rate limits, account deletion, audit log |
 | 2 | Research repositories | Create/edit public or private repositories, publish/unpublish/archive, 21 non-technical research domains, tags, licences, organisations, collaborators, bookmarks, deletion with title confirmation |
 | 3 | Contributions | 20 evidence types, sources, provenance, rights, research dates, review status, tags, private/public visibility, revision-tracked create/update/delete |
-| 4 | Documents | PDF/DOCX/TXT/CSV/Markdown/image/video/GeoJSON/glTF uploads, SHA-256 integrity, local text extraction, previews, replacements, version numbers, retirement without deleting files |
+| 4 | Documents | PDF/DOCX/TXT/CSV/Markdown/image/video/GeoJSON/glTF uploads, SHA-256 integrity, local or private R2 storage, text extraction, previews, replacements, versions, retirement without deleting files |
 | 5 | Discovery and search | Public-only corpus, exact keyword hits and TF-IDF lexical similarity labelled separately, filters for domain/author/tag/date, pagination, disclosed term expansion |
 | 6 | Classification | Transparent keyword-evidence domain suggestions with supporting terms, confidence and an explicit heuristic warning |
 | 7 | Comparison | Side-by-side comparison of 2–5 accessible records, shared terms, lexical similarity matrix and a non-equivalence disclaimer |
 | 8 | Revision history | Append-only metadata revisions with field diffs, actor and timestamp; restoring an old version creates a new revision |
 | 9 | Forks | Fork published public research into a private draft, with copied contributions, documents and attribution; only the fork owner edits it |
-| 10 | Proposals and review | Community proposals, editor accept/reject/changes-requested reviews, reviewer notes and notifications; accepting a proposal does not silently rewrite research |
+| 10 | Proposals and review | Community proposals, editor accept/reject/changes-requested reviews, reviewer notes and notifications; accepting does not silently rewrite research |
 | 11 | Discussions and moderation | General and repository discussions, comments, accepted answers, locking/closing, content reports, moderator hide/restore and report resolution |
 | 12 | Digital museum | Collections, object records, categories, context, provenance, rights, object images and downloadable scans/video/3D attachments |
 | 13 | Knowledge graph | Typed entities and relationships, repository provenance, public visibility filtering, interactive Plotly network graph and relationship tables |
@@ -73,9 +104,10 @@ There is **no default password** and no credential is hard-coded.
 | 15 | Profiles and organisations | Public researcher profiles, ORCID/website validation, interests, organisation membership and affiliations, public organisation pages |
 | 16 | Local research assistant | Public-document retrieval with TF-IDF, verbatim extractive passages and source links; no generative model or invented citations |
 
-Additional system capabilities: managed local backups, schema initialisation/versioning, structured
-logging, safe error handling, accessibility-aware contrast and a centralised black/orange design
-system with an original SVG logo.
+Additional system capabilities: PostgreSQL/Alembic migrations, private R2 storage, email
+verification and password reset, persistent abuse limits, portable production backup/restore,
+system-health panel, structured logging, safe error handling and a centralised black/orange design
+system.
 
 ### Demonstration data
 
@@ -88,50 +120,56 @@ accounts/files, then leaves genuine data untouched.
 
 ## Data locations
 
-| Path | Purpose |
-|------|---------|
-| `data/database/omnology.db` | SQLite database |
-| `data/uploads/` | Managed research and museum files |
-| `data/processed/` | Reserved for derived processing output |
-| `data/backups/` | Portable ZIP backups (database + uploads) |
-| `data/logs/omnology.log` | Local application log |
-| `data/demo/` | Demonstration seed assets, if any |
+| Path / store | Purpose |
+|--------------|---------|
+| Local `data/database/omnology.db` | SQLite development database |
+| Local `data/uploads/` | Managed files when `OMNILOGY_STORAGE_BACKEND=local` |
+| Local `data/processed/` | Reserved for derived processing output |
+| Local `data/backups/` | Local ZIP archives; production archives are also uploaded to private R2 |
+| Local `data/logs/omnology.log` | Application log |
+| Neon PostgreSQL | Production metadata, accounts, audit, revisions and tokens |
+| Private R2 uploads bucket | Production managed files |
+| Private R2 backups bucket | Production logical backup archives |
 
-Uploaded files are stored under random managed names, never as database BLOBs. Original names and
-SHA-256 digests are retained in the database. Backups are created from **Settings → Administration**
-and can be downloaded from the same page. Restore instructions are included inside each ZIP.
+Uploaded files use random managed keys, never database BLOBs. Original names and SHA-256 digests are
+retained in the database. Production never treats the Streamlit filesystem as durable.
 
-Treat `data/` and backups as private: they contain account records and uploaded research.
+Treat `data/`, database dumps and backups as private: they contain account records and research.
 
 ---
 
 ## Tests and verification
-
-Run the automated suite from the project root:
 
 ```powershell
 $env:PYTHONIOENCODING = "utf-8"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Current recorded result: **58 passed** (2026-12-09) on Python 3.11.9 / Windows 11. The suite uses
-an isolated temporary data directory and covers authentication, permissions and private isolation,
-repository lifecycle, document extraction/replacement, search, classification, comparison, revisions,
-forks, proposals, discussions/moderation, museum media, knowledge graph, analytics, demo removal,
-profiles/organisations, backup creation and the local assistant.
+Recorded on 2026-12-09:
 
-A separate UI-driven end-to-end probe (`scripts/e2e_ui_probe.py`) completed **65 checks** against an
-isolated installation, exercising first-run setup, both repositories, bookmarks, documents, revisions,
-forks, search, comparison, assistant, museum, graph, organisations, profiles, registration, proposals,
-notifications, discussions, moderation, collaborators, user administration, backup, demo lifecycle,
-password change and visitor isolation through Streamlit widgets.
-
-Static checks also pass:
-
-```powershell
-.\.venv\Scripts\python.exe -m compileall -q app.py components views services core database config tests
-.\.venv\Scripts\ruff.exe check app.py components views services core database config tests --select F,E9
+```text
+SQLite/local:   78 passed, 3 skipped in 48.71s
+PostgreSQL 16:  81 passed in 174.50s (0:02:54)
 ```
+
+The 3 SQLite skips are PostgreSQL-only concurrency tests. The suite uses an isolated temporary data
+directory and covers authentication, verification/reset, rate limits, account deletion, permissions
+and private isolation, repository lifecycle, document extraction/replacement, search,
+classification, comparison, revisions, forks, proposals, discussions/moderation, museum media,
+knowledge graph, analytics, demo removal, profiles/organisations, backups, R2 adapters, production
+configuration and the local assistant.
+
+Additional evidence:
+
+- `scripts/run_postgres_suite.py` runs the full suite against a real temporary PostgreSQL 16 server.
+- `scripts/verify_backup_restore.py` creates a production backup, restores it into a separate empty
+  PostgreSQL database through `scripts/restore_backup.py`, matches document bytes/SHA-256 and
+  confirms a second restore is refused. Result: `BACKUP_RESTORE_OK`.
+- `scripts/e2e_ui_probe.py` completed **65 checks** through Streamlit widgets, covering first-run
+  setup, repositories, documents, revisions, forks, search, comparison, assistant, museum, graph,
+  organisations, profiles, registration, proposals, notifications, discussions, moderation,
+  collaborators, user administration, backup, demo lifecycle and visitor isolation.
+- Static checks: compileall and Ruff `E9,F` pass.
 
 See [docs/TESTING.md](docs/TESTING.md) for scope and limitations, and
 [docs/BUILD_PROGRESS.md](docs/BUILD_PROGRESS.md) for the module-by-module build record.
@@ -141,13 +179,15 @@ See [docs/TESTING.md](docs/TESTING.md) for scope and limitations, and
 ## Technology
 
 - Python 3.11, Streamlit 1.68
-- SQLite + SQLAlchemy 2.1
+- SQLite + SQLAlchemy 2.1 for local development
+- PostgreSQL 16 + psycopg 3 + Alembic for production
+- Cloudflare R2 via boto3/S3 API (private buckets only)
 - PyMuPDF and python-docx for local text extraction
 - scikit-learn TF-IDF, NumPy, pandas
 - Plotly and NetworkX for charts and the knowledge graph
 - Folium / streamlit-folium for optional maps
 - bcrypt for passwords
-- pytest for automated tests
+- pytest and moto for automated tests
 
 CPU-first and low-memory by design: no local language model is loaded, no background worker is
 required, and discovery caps the public corpus and document text it indexes.
@@ -158,18 +198,20 @@ required, and discovery caps the public corpus and document text it indexes.
 
 ```text
 OMNILOGY/
-├─ app.py                  # application shell, first-run gate and router
-├─ .streamlit/config.toml  # Streamlit theme/upload configuration
-├─ components/             # header, sidebar, cards, charts, forms
-├─ config/                 # settings, constants, central theme/CSS/logo
-├─ core/                   # auth, permissions, validation, storage, backup, logging
-├─ database/               # 30-table schema, connection, idempotent initialisation
-├─ views/                  # route renderers for every workspace area
-├─ services/               # business rules and database operations
-├─ tests/                  # 58 pytest tests in an isolated data directory
-├─ scripts/                # manual AppTest/service smoke scripts
-├─ docs/                   # architecture, security, user guide, build record, testing
-├─ data/                   # local runtime data (git-ignored)
+├─ app.py                       # startup gate, routing, error boundary
+├─ .streamlit/config.toml       # Streamlit theme/upload configuration
+├─ .github/workflows/           # PostgreSQL CI + manual production backup
+├─ alembic.ini                  # PostgreSQL migration entry point
+├─ components/                  # header, sidebar, cards, charts, forms
+├─ config/                      # settings, constants, central theme/CSS/logo
+├─ core/                        # auth, tokens, rate limit, storage, backup, email
+├─ database/                    # 32-table schema, engine, migrations, initialisation
+├─ views/                       # route renderers for every workspace area
+├─ services/                    # business rules and database operations
+├─ tests/                       # 81 pytest tests in isolated data directories
+├─ scripts/                     # E2E, PostgreSQL, backup/restore, smoke diagnostics
+├─ docs/                        # architecture, security, privacy, deployment, testing
+├─ data/                        # local runtime data (git-ignored)
 ├─ requirements.txt
 └─ requirements-dev.txt
 ```
@@ -181,14 +223,21 @@ OMNILOGY/
 - [User guide](docs/USER_GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Security and privacy](docs/SECURITY.md)
+- [Privacy template](docs/PRIVACY.md)
+- [Production deployment](docs/DEPLOYMENT.md)
+- [Backup and recovery](docs/BACKUP_RECOVERY.md)
+- [Provider free-tier evaluation](docs/PROVIDER_EVALUATION.md)
 - [Testing](docs/TESTING.md)
 - [Build progress and module status](docs/BUILD_PROGRESS.md)
 
 ## Scope and honest limitations
 
-OMNILOGY is a **single-machine local application**. It is not hardened for direct exposure to the
-public internet. It has no email verification, password reset service, two-factor authentication,
-virus scanner, OCR pipeline, semantic embedding model or multi-user concurrency tuning. Private
-records are visible to their owners, collaborators and administrators. Search, classification,
-comparison and the assistant are transparent lexical tools, not substitutes for expert review.
-See [docs/SECURITY.md](docs/SECURITY.md) for the full boundary.
+OMNILOGY is production-configured but **not publicly deployed or independently security-certified**.
+It has no 2FA/SSO, antivirus scanner, OCR pipeline, client-side encryption, WAF, load-test evidence
+or uptime SLA. Free-tier hosting has hibernation, scale-to-zero, storage, email and compute quotas;
+per-IP rate limiting on Community Cloud is unverified. Private records are visible to their owners,
+collaborators and administrators. Search, classification, comparison and the assistant are
+transparent lexical tools, not substitutes for expert review.
+
+See [docs/SECURITY.md](docs/SECURITY.md), [docs/PROVIDER_EVALUATION.md](docs/PROVIDER_EVALUATION.md)
+and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full boundary.

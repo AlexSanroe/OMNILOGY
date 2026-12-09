@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from core.authentication import change_password
 from core.permissions import is_authenticated, require
-from core.storage import read_file_bytes, save_file
+from core.storage import local_copy, read_file_bytes, save_file
 from core.utilities import utcnow
 from core.validation import ValidationError, clean_text, safe_filename, validate_http_url
 from database.models import (
@@ -115,7 +115,7 @@ def upload_avatar(session: Session, user: User, file_obj: object, filename: str,
     # Verify the image decodes as a real image; keep the uploaded file unchanged.
     try:
         from PIL import Image
-        with Image.open(stored.absolute_path) as image:
+        with local_copy(stored.relative_path) as path, Image.open(path) as image:
             image.verify()
     except Exception as exc:
         from core.storage import delete_stored_file

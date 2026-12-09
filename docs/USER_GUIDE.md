@@ -31,6 +31,15 @@ The landing page offers:
 Registration requires acknowledgement that unverified contributions are not established facts.
 Research interests and profile details can be added under **Settings → Profile**.
 
+On a production deployment with email verification enabled, a new account cannot sign in until the
+emailed link is used. If the email does not arrive, wait a moment and use **Resend verification** on
+the sign-in page (rate-limited). Check the spam folder first; the free email tier can be filtered.
+**Forgot password** sends a single-use reset link that expires after 60 minutes. The response is the
+same whether or not the address exists, to avoid revealing accounts.
+
+Repeated failed sign-ins lock the account for 15 minutes. If you are locked out, wait, then use the
+password-reset link. Contact the operator only through the published privacy/support address.
+
 ### Roles
 
 | Role | Practical access |
@@ -227,11 +236,20 @@ Signed-in users can create organisations, join them and set an affiliation.
 Display name, biography, interests, website, location, ORCID, affiliation.
 
 ### Security
-Change password with current-password confirmation.
+Change password with current-password confirmation. The change signs out other sessions. The panel
+also shows whether the account's email is verified.
+
+### Delete account
+Enter the current password and type `DELETE`. OMNILOGY anonymises the account and profile, removes
+memberships, bookmarks, notifications and tokens, deactivates sign-in and **keeps authored research**
+with a pseudonymous attribution so public citations and revision history remain. The last active
+administrator cannot delete their account. Backups made before deletion retain the old data until
+the backup retention period ends.
 
 ### Administration (administrators)
 - Load or remove fictional demonstration data.
-- Create/download ZIP backups.
+- Create/download a local ZIP backup, or a production logical backup uploaded to the private
+  backup bucket.
 - Change user roles and activation status.
 - View open content reports under **Moderation** (moderators/administrators).
 
@@ -241,13 +259,29 @@ demo records carry a **DEMONSTRATION —** title prefix and are flagged in the d
 only demo records/accounts/files. Genuine records survive.
 
 ### Backup and restore
+
+Local mode:
+
 1. **Settings → Administration → Create backup now**.
 2. Download the ZIP if desired.
 3. To restore: stop Streamlit; make a safety copy of current `data/`; extract the ZIP; replace
    `data/database/omnology.db` and `data/uploads/` with the backup copies; restart.
-4. The ZIP's `BACKUP_INFO.txt` repeats these instructions.
 
-Backups contain private data and password hashes. Store them securely.
+Production mode creates a portable logical archive of every application table plus all managed
+objects, and uploads it to the separate private backup bucket. It is not restored by extracting
+files over the app. Follow [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md): create an empty database and
+bucket, then run
+
+```powershell
+.\.venv\Scripts\python.exe scripts\restore_backup.py --zip <archive.zip>
+```
+
+The CLI refuses a non-empty application database, checks the manifest/file count and resets
+PostgreSQL sequences. Administrators can also trigger a backup outside Streamlit with
+`scripts/run_production_backup.py` or the manual GitHub Actions workflow.
+
+Backups contain private data and password hashes. Store them securely; never attach one to an
+issue, chat or public repository.
 
 ## 17. Troubleshooting
 
@@ -261,8 +295,14 @@ Backups contain private data and password hashes. Store them securely.
 | Page shows a generic error | Read `data/logs/omnology.log`; do not post passwords or private research |
 | Demo data removal leaves files? | The operation removes demo files it knows about; check the log for missing-file warnings |
 | Need to move the app | Copy the project **and** the `data/` directory; keep the same relative layout or set `OMNILOGY_DATA_DIR` |
+| Verification email missing | Check spam; confirm the sender/domain is verified at the email provider; resend from the sign-in page; the provider's free daily limit may be exhausted |
+| App says production configuration is locked | A required secret is missing or invalid; the page lists each item. Fix Streamlit secrets and reboot |
+| “Research database is temporarily unavailable” | PostgreSQL is suspended, the connection string/TLS is wrong, or quota is exhausted; check the provider console |
+| First request after inactivity is slow | PostgreSQL free tier scales to zero after 5 minutes and the free host sleeps after 12 hours without traffic |
+| Restore says the database is not empty | Restore requires a fresh empty database; do not bypass the check without a documented disaster-recovery decision |
 
 ### Local-only safety
-Use the `--server.address 127.0.0.1` binding. Do not expose the app to a network until you have added
-TLS, access control and backups appropriate to your environment. See
+Use the `--server.address 127.0.0.1` binding. Do not expose the app to a network until you have TLS,
+access control and backups appropriate to your environment. Production must use the readiness gate,
+PostgreSQL and private object storage; see [DEPLOYMENT.md](DEPLOYMENT.md) and
 [SECURITY.md](SECURITY.md).

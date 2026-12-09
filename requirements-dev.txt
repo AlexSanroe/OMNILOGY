@@ -1,2 +1,7 @@
+# Additional dependencies for real integration testing only.
+# Never installed by the production deployment.
+
 -r requirements.txt
+pgserver==0.1.4
+moto[s3]==5.2.7
 ruff==0.17.6

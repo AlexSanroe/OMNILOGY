@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: omnology
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: omnology
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U omnology -d omnology"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      OMNILOGY_ENV: test
+      OMNILOGY_DATABASE_URL: postgresql+psycopg://omnology:test-only-password@127.0.0.1:5432/omnology
+      OMNILOGY_DATABASE_SSL: disable
+      OMNILOGY_DATA_DIR: ${{ runner.temp }}/omnology-data
+      OMNILOGY_REQUIRE_EMAIL_VERIFICATION: "false"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt "moto[s3]==5.2.7" "ruff==0.17.6"
+      - name: Static checks
+        run: |
+          python -m compileall -q app.py components views services core database config tests scripts
+          ruff check app.py components views services core database config tests scripts --select E9,F
+      - name: Test against PostgreSQL
+        run: python -m pytest -q
