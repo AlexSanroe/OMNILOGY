@@ -2,10 +2,13 @@
 
 **One World. Infinite Discoveries.**
 
-OMNILOGY is a local-first research publishing, discovery, collaboration and knowledge-network
-platform built with Streamlit and SQLite. It is designed for documenting humanity, history, life
-and the natural world on a single low-resource computer: no Docker, Node, PostgreSQL, GPU, cloud
-account or paid AI service is required.
+OMNILOGY is a local-first, **global research knowledge repository for non-technical
+disciplines** — not a software-development, source-code or engineering-project platform. It is
+built with Streamlit and SQLite for documenting humanity, history, life and the natural world on a
+single low-resource computer: no Docker, Node, PostgreSQL, GPU, cloud account or paid AI service is
+required. It is intended for researchers, students, institutions, museums, independent contributors
+and anyone documenting knowledge across archaeology, natural history, biodiversity, cultural
+heritage and related fields.
 
 The application is functional and tested locally. It stores research records in SQLite, keeps
 uploaded files on disk, enforces repository permissions server-side, and clearly labels all
@@ -54,7 +57,7 @@ There is **no default password** and no credential is hard-coded.
 | # | Module | Working capability |
 |---|--------|--------------------|
 | 1 | Accounts and security | First-run administrator setup, sign-in by username/email, self-registration, bcrypt hashes, session timeout, password changes, roles, activation/deactivation, local audit log |
-| 2 | Research repositories | Create/edit public or private repositories, publish/unpublish/archive, 19 research domains, tags, licences, organisations, collaborators, bookmarks, deletion with title confirmation |
+| 2 | Research repositories | Create/edit public or private repositories, publish/unpublish/archive, 21 non-technical research domains, tags, licences, organisations, collaborators, bookmarks, deletion with title confirmation |
 | 3 | Contributions | 20 evidence types, sources, provenance, rights, research dates, review status, tags, private/public visibility, revision-tracked create/update/delete |
 | 4 | Documents | PDF/DOCX/TXT/CSV/Markdown/image/video/GeoJSON/glTF uploads, SHA-256 integrity, local text extraction, previews, replacements, version numbers, retirement without deleting files |
 | 5 | Discovery and search | Public-only corpus, exact keyword hits and TF-IDF lexical similarity labelled separately, filters for domain/author/tag/date, pagination, disclosed term expansion |

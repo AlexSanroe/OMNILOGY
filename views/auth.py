@@ -110,10 +110,12 @@ def render_landing() -> None:
     st.markdown(
         f"""
         <div class="omni-hero">
-          <div class="omni-kicker">Global research publishing · discovery · collaboration</div>
+          <div class="omni-kicker">Global research knowledge repository · non-technical disciplines</div>
           <h1>One World.<br><span style="color:#F47721">Infinite Discoveries.</span></h1>
-          <p>{APP_DESCRIPTION} OMNILOGY documents humanity, history, life and the natural world
-          through research records, evidence, files, maps and connected knowledge.</p>
+          <p>{APP_DESCRIPTION} Open to researchers, students, institutions, museums and independent
+          contributors worldwide. Document discoveries, preserve evidence and explore connected
+          knowledge through research records, files, maps and linked knowledge. OMNILOGY is not a
+          software-development or source-code platform.</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -164,7 +166,8 @@ def render_landing() -> None:
                     new_email = st.text_input("Email", key="reg_email")
                 with c2:
                     new_full_name = st.text_input("Display name", key="reg_full_name")
-                    st.caption("Research interests can be added after registration.")
+                    st.caption("Open to independent contributors and students; no institutional "
+                               "affiliation is required. Research interests can be added after registration.")
                 new_password = st.text_input("Password", type="password", key="reg_password",
                                              help="12+ characters with upper, lower, number and symbol.")
                 confirm = st.text_input("Confirm password", type="password", key="reg_confirm")
@@ -172,7 +175,7 @@ def render_landing() -> None:
                     "I understand that unverified contributions are not established scientific facts.",
                     key="reg_accept",
                 )
-                if st.form_submit_button("Create researcher account", type="primary", use_container_width=True):
+                if st.form_submit_button("Create free account", type="primary", use_container_width=True):
                     if not accepted:
                         st.error("Please acknowledge the research-status notice.")
                     else:

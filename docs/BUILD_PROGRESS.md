@@ -28,7 +28,7 @@ application is a production-hardened or internet-facing service.
 | # | Module | Status | Implementation summary | Test evidence |
 |---|--------|--------|------------------------|---------------|
 | 1 | Accounts and security | Complete | First-run admin, register/sign-in, bcrypt cost 12, roles, activation, password change, session timeout, audit log | `test_authentication.py` (6) |
-| 2 | Research repositories | Complete | Create/edit, visibility, publish/archive, 19 domains, tags, collaborators, bookmarks, soft delete | `test_repositories_permissions.py` (10) |
+| 2 | Research repositories | Complete | Create/edit, visibility, publish/archive, 21 non-technical domains, tags, collaborators, bookmarks, soft delete | `test_repositories_permissions.py` (10) |
 | 3 | Contributions | Complete | 20 evidence types, provenance/sources/rights, review status, private/public, revision-tracked lifecycle | `test_contributions_storage.py` (9) |
 | 4 | Documents | Complete | Allowlisted upload, signature checks, disk storage, SHA-256, local extraction, replace/retire/version | `test_documents_search.py` (6) |
 | 5 | Search and discovery | Complete | Public-only corpus, exact keyword + TF-IDF similarity labels, filters, pagination, disclosed expansion | `test_documents_search.py`; `test_classification_comparison.py` |

@@ -10,8 +10,8 @@ from typing import Final
 APP_NAME: Final = "OMNILOGY"
 APP_TAGLINE: Final = "One World. Infinite Discoveries."
 APP_DESCRIPTION: Final = (
-    "A global research publishing, discovery, collaboration and knowledge network "
-    "for humanity, history, life and the natural world."
+    "A global research knowledge repository for non-technical disciplines — bringing humanity, "
+    "history, life and the natural world into one shared environment."
 )
 
 DOMAINS: Final[list[str]] = [
@@ -20,6 +20,7 @@ DOMAINS: Final[list[str]] = [
     "History",
     "Human Evolution",
     "Human Civilizations",
+    "Sociology",
     "Zoology",
     "Animal Science & Wildlife",
     "Botany",
@@ -34,12 +35,14 @@ DOMAINS: Final[list[str]] = [
     "Ancient Cultures & Civilizations",
     "Historical Architecture",
     "Environmental & Ecological History",
+    "Environmental Studies",
 ]
 
 DOMAIN_SUBCATEGORIES: Final[dict[str, list[str]]] = {
     "Anthropology": ["Cultural Anthropology", "Biological Anthropology", "Ethnography", "Oral History"],
     "Archaeology": ["Field Archaeology", "Excavation Reports", "Artifact Studies", "Archaeological Survey", "Settlement Studies"],
     "History": ["Political History", "Social History", "Economic History", "Local History", "Historiography"],
+    "Sociology": ["Social Theory", "Community Studies", "Cultural Sociology", "Migration Studies"],
     "Human Evolution": ["Hominin Evolution", "Paleoanthropology", "Ancient DNA", "Stone Tool Traditions"],
     "Human Civilizations": ["River Valley Civilizations", "Classical Civilizations", "Maritime Civilizations", "Urban History"],
     "Zoology": ["Mammalogy", "Ornithology", "Herpetology", "Entomology", "Marine Zoology", "Animal Behaviour"],
@@ -56,6 +59,7 @@ DOMAIN_SUBCATEGORIES: Final[dict[str, list[str]]] = {
     "Ancient Cultures & Civilizations": ["Sangam Studies", "Mesopotamia", "Egyptology", "Indus Studies", "Andean Civilizations"],
     "Historical Architecture": ["Vernacular Architecture", "Monument Studies", "Conservation", "Urban Heritage"],
     "Environmental & Ecological History": ["Climate History", "Land Use History", "Environmental Change", "Historical Ecology"],
+    "Environmental Studies": ["Conservation Studies", "Human-Environment Interaction", "Environmental Change", "Sustainability"],
 }
 
 ROLES: Final[list[str]] = [

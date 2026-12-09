@@ -570,7 +570,7 @@ at.text_input("reg_full_name").set_value("Field Researcher")
 at.text_input("reg_password").set_value(SECOND_PASSWORD)
 at.text_input("reg_confirm").set_value(SECOND_PASSWORD)
 at.checkbox("reg_accept").check()
-click("Create researcher account")
+click("Create free account")
 run(420)
 assert at.session_state["auth_username"] == SECOND
 with SessionLocal() as session:
