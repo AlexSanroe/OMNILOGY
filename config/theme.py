@@ -78,7 +78,7 @@ html, body, [class*="css"], .stApp, [data-testid="stAppViewContainer"] {{
 }}
 [data-testid="stToolbar"] {{ right: 1rem; }}
 [data-testid="stDecoration"] {{ display:none; }}
-.block-container {{ max-width: 1440px; padding-top: 1.7rem; padding-bottom: 4rem; }}
+.block-container {{ max-width: 1440px; padding-top: 4.4rem; padding-bottom: 4rem; }}
 [data-testid="stSidebar"] {{
   background: linear-gradient(180deg, #111113 0%, #0D0D0F 100%);
   border-right: 1px solid var(--omni-border);
@@ -217,7 +217,7 @@ code {{ color:#F5B78C; background:#1D1D21; }}
 .streamlit-expanderHeader {{ color:var(--omni-text) !important; }}
 
 @media (max-width: 760px) {{
-  .block-container {{ padding: 1.1rem .8rem 3rem; }}
+  .block-container {{ padding: 4.2rem .8rem 3rem; }}
   .omni-hero {{ padding:22px 18px; }}
   .omni-hero h1 {{ font-size:2rem; }}
   .omni-stat-value {{ font-size:1.7rem; }}
