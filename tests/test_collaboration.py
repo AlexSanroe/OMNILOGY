@@ -17,6 +17,7 @@ from services.collaboration_service import (
     report_content,
     resolve_report,
     review_proposal,
+    set_discussion_locked,
 )
 from support import make_repository
 
@@ -113,10 +114,41 @@ def test_general_discussion_visibility_and_lock(session, user, other_user):
     )
     assert discussion.id in {item.id for item in list_discussions(session)}
     add_comment(session, discussion, other_user, "A general reply.")
-    discussion.is_locked = True
-    session.flush()
+    set_discussion_locked(session, discussion, user, True)
+    assert discussion.is_locked is True
+    with pytest.raises(PermissionError):
+        set_discussion_locked(session, discussion, other_user, False)
     with pytest.raises(ValidationError):
         add_comment(session, discussion, other_user, "This reply should be blocked.")
+    set_discussion_locked(session, discussion, user, False)
+    assert discussion.is_locked is False
+    comment = add_comment(session, discussion, other_user, "A reply after unlocking.")
+    assert comment.is_hidden is False
+
+
+def test_repository_editor_can_lock_and_moderate_discussion(session, user, other_user):
+    from support import make_user
+
+    repo = make_repository(session, user, title="Moderated Discussion Repository",
+                           visibility="Public", published=True)
+    author = make_user(session, "discussion_author")
+    outsider = make_user(session, "discussion_outsider")
+    discussion = create_discussion(
+        session, author, title="Repository-scoped moderation question",
+        body="A question attached to a repository with an editor.",
+        repository=repo, is_question=True,
+    )
+    comment = add_comment(session, discussion, outsider, "A comment requiring moderation.")
+    with pytest.raises(PermissionError):
+        moderate_comment(session, comment, outsider, hide=True)
+    moderate_comment(session, comment, user, hide=True)
+    assert comment.is_hidden is True
+    with pytest.raises(PermissionError):
+        set_discussion_locked(session, discussion, outsider, True)
+    set_discussion_locked(session, discussion, user, True)
+    assert discussion.is_locked is True
+    set_discussion_locked(session, discussion, user, False)
+    assert discussion.is_locked is False
 
 
 def test_content_report_and_moderator_resolution(session, user_factory):

@@ -111,11 +111,17 @@ $env:PYTHONIOENCODING = "utf-8"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Current recorded result: **54 passed** (2026-12-08) on Python 3.11.9 / Windows 11. The suite uses an
-isolated temporary data directory and covers authentication, permissions and private isolation,
+Current recorded result: **58 passed** (2026-12-09) on Python 3.11.9 / Windows 11. The suite uses
+an isolated temporary data directory and covers authentication, permissions and private isolation,
 repository lifecycle, document extraction/replacement, search, classification, comparison, revisions,
 forks, proposals, discussions/moderation, museum media, knowledge graph, analytics, demo removal,
 profiles/organisations, backup creation and the local assistant.
+
+A separate UI-driven end-to-end probe (`scripts/e2e_ui_probe.py`) completed **65 checks** against an
+isolated installation, exercising first-run setup, both repositories, bookmarks, documents, revisions,
+forks, search, comparison, assistant, museum, graph, organisations, profiles, registration, proposals,
+notifications, discussions, moderation, collaborators, user administration, backup, demo lifecycle,
+password change and visitor isolation through Streamlit widgets.
 
 Static checks also pass:
 
@@ -157,7 +163,7 @@ OMNILOGY/
 ├─ database/               # 30-table schema, connection, idempotent initialisation
 ├─ views/                  # route renderers for every workspace area
 ├─ services/               # business rules and database operations
-├─ tests/                  # 54 pytest tests in an isolated data directory
+├─ tests/                  # 58 pytest tests in an isolated data directory
 ├─ scripts/                # manual AppTest/service smoke scripts
 ├─ docs/                   # architecture, security, user guide, build record, testing
 ├─ data/                   # local runtime data (git-ignored)

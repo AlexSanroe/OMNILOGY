@@ -83,11 +83,11 @@ def render(user) -> None:
                            "and linked research before relying on a connection.")
             else:
                 st.caption("No relationships have been recorded.")
-        with st.expander("＋ Add a knowledge entity or relationship", expanded=False):
-            if user is None:
-                st.info("Sign in to propose knowledge entities and relationships.")
-            else:
-                _add_forms(user, entities)
+    if user is not None:
+        with st.expander("＋ Add a knowledge entity or relationship", expanded=not entities):
+            _add_forms(user, entities)
+    else:
+        st.info("Sign in to propose knowledge entities and relationships.")
 
 
 def _add_forms(user, entities) -> None:

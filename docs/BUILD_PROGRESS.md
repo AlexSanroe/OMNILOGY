@@ -20,15 +20,15 @@ application is a production-hardened or internet-facing service.
 | Central theme and logo | Complete: black/orange design system, original SVG mark, custom sidebar/header |
 | First-run administrator | Complete: no default credentials, password chosen at setup |
 | Local files and backups | Complete: managed paths, SHA-256, ZIP database + uploads |
-| Automated tests | Complete: 54 pytest tests passing |
+| Automated tests | Complete: 58 pytest tests passing, plus a 65-check UI-driven end-to-end probe |
 | Documentation | Complete: README, architecture, security, user guide, testing, this record |
 
 ## 2. Module status
 
 | # | Module | Status | Implementation summary | Test evidence |
 |---|--------|--------|------------------------|---------------|
-| 1 | Accounts and security | Complete | First-run admin, register/sign-in, bcrypt cost 12, roles, activation, password change, session timeout, audit log | `test_authentication.py` (5) |
-| 2 | Research repositories | Complete | Create/edit, visibility, publish/archive, 19 domains, tags, collaborators, bookmarks, soft delete | `test_repositories_permissions.py` (9) |
+| 1 | Accounts and security | Complete | First-run admin, register/sign-in, bcrypt cost 12, roles, activation, password change, session timeout, audit log | `test_authentication.py` (6) |
+| 2 | Research repositories | Complete | Create/edit, visibility, publish/archive, 19 domains, tags, collaborators, bookmarks, soft delete | `test_repositories_permissions.py` (10) |
 | 3 | Contributions | Complete | 20 evidence types, provenance/sources/rights, review status, private/public, revision-tracked lifecycle | `test_contributions_storage.py` (9) |
 | 4 | Documents | Complete | Allowlisted upload, signature checks, disk storage, SHA-256, local extraction, replace/retire/version | `test_documents_search.py` (6) |
 | 5 | Search and discovery | Complete | Public-only corpus, exact keyword + TF-IDF similarity labels, filters, pagination, disclosed expansion | `test_documents_search.py`; `test_classification_comparison.py` |
@@ -36,9 +36,9 @@ application is a production-hardened or internet-facing service.
 | 7 | Comparison | Complete | 2–5 records, shared terms, pairwise lexical similarity, non-equivalence disclaimer | `test_classification_comparison.py` |
 | 8 | Revision history | Complete | Append-only metadata revisions, field diffs, actor/time, restore creates new revision | `test_revisions_assistant_profiles.py` (5) |
 | 9 | Forks | Complete | Public published source → private draft fork, copies evidence/documents, attribution | `test_repositories_permissions.py` |
-| 10 | Proposals and review | Complete | Proposal types, editor decisions, reviewer comments, notifications, no silent research mutation | `test_collaboration.py` (7) |
+| 10 | Proposals and review | Complete | Proposal types, editor decisions, reviewer comments, notifications, no silent research mutation | `test_collaboration.py` (8) |
 | 11 | Discussions/moderation | Complete | General/repository threads, questions, accepted answers, locking, reports, hide/restore | `test_collaboration.py` |
-| 12 | Digital museum | Complete | Collections, objects, provenance/rights, primary images, additional media attachments | `test_museum_graph_analytics.py` (5) |
+| 12 | Digital museum | Complete | Collections, objects, provenance/rights, primary images, additional media attachments | `test_museum_graph_analytics.py` (6) |
 | 13 | Knowledge graph | Complete | Typed entities/relationships, provenance, privacy filtering, Plotly/NetworkX graph | `test_museum_graph_analytics.py` |
 | 14 | Analytics | Complete | Public counts, domain split real/demo, trends, topics, contributors, geography, revisions | `test_museum_graph_analytics.py` |
 | 15 | Profiles/organisations | Complete | Public profiles, ORCID/URL validation, affiliations, organisation pages and membership | `test_revisions_assistant_profiles.py` |
@@ -59,10 +59,10 @@ $env:PYTHONIOENCODING = "utf-8"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Recorded result before the final documentation commit:
+Recorded result:
 
 ```text
-54 passed in 30.28s
+58 passed in 30.21s
 ```
 
 The suite uses an isolated temporary data directory. It covers authentication, permissions/private
@@ -90,9 +90,48 @@ import app and all view modules                       PASS
   `explore`, `repositories`, `contributions`, `museum`, `knowledge`, `discussions`,
   `organizations`, `researchers`, `assistant`, `analytics`, `settings`, `dashboard`.
 
-`scripts/smoke_details.py` rendered repository, contribution, museum object, discussion,
-organisation, researcher and settings detail views with no page errors after fixing a detached
-SQLAlchemy relationship.
+`scripts/smoke_details.py` rendered repository, contribution, museum object (including media
+attachment), discussion, organisation, researcher and settings detail views with no page errors.
+
+### UI-driven end-to-end probe
+
+`scripts/e2e_ui_probe.py` drives an isolated temporary installation entirely through Streamlit
+widgets (AppTest), then reads the database back only to confirm each UI action persisted. It
+completed **65 checks with no exceptions**, including:
+
+- first-run administrator creation, sign-out/sign-in, password change and re-authentication;
+- two public repositories plus a third disposable one created through the UI;
+- repository bookmark toggle and contribution creation/review-status change, public contribution
+  detail;
+- document upload with text extraction, hash verification, replacement with prior-version
+  retention, retirement and preview handling;
+- research location creation with valid `0, 0` coordinates;
+- revision restore (appends a new revision), fork to private draft with copied documents;
+- public search finding extracted text, side-by-side comparison, local extractive assistant;
+- classification evidence panel, repository metadata edit with revision, publish/archive,
+  visibility flip, republish and soft deletion;
+- museum collection creation, object creation with image, object edit, search/filter and media
+  attachment;
+- knowledge-graph entity and relationship creation on a previously empty graph;
+- organisation creation with founder membership, researcher profile edit, avatar upload and
+  public profile rendering;
+- registration of a second researcher, organisation membership and affiliation;
+- community proposal submission and owner review decision;
+- research-question discussion, reply, accepted answer, lock/unlock, repository-scoped discussion
+  creation and notification mark-all-read;
+- content report submission by a second user and moderator resolution;
+- collaborator add/remove plus a collaborator adding research content;
+- user role/status administration, backup ZIP creation;
+- demonstration-data load and removal preserving genuine records;
+- visitor public access and private-fork isolation after guest entry.
+
+Static checks were re-run after the final fixes:
+
+```text
+python -m compileall ...                              PASS
+ruff check ... --select F,E9                          All checks passed
+pip check                                             No broken requirements found
+```
 
 ### Live server check
 
@@ -128,6 +167,27 @@ after:  no demo data, no users, genuine-data paths untouched
 - A museum test initially used a PDF attachment signature that the storage validator correctly
   rejected; the fixture now uses valid text content.
 - Unused imports and dead variables were removed; static checks now pass.
+- The brand could be clipped beneath Streamlit's fixed 60 px header; top padding was raised to
+  4.4 rem desktop / 4.2 rem mobile.
+- Login performed a no-op `last_login_at` self-assignment; the timestamp is now written only by
+  `authenticate()`.
+- Repository creation had an odd latitude conditional that could discard legitimate zero
+  coordinates; values are now passed through directly and a regression test covers `0, 0`.
+- The knowledge-graph add-entity/relationship forms disappeared on an empty graph; the forms now
+  render in the empty state.
+- The museum object detail page referenced a non-existent attachment `description` attribute and
+  crashed after an attachment was added; the invalid field was removed.
+- Museum objects had no edit UI; a validated edit form now updates title, category, description,
+  context, location, source, rights and related repository.
+- Discussion locking was applied ad hoc in the view. It now goes through a validated service
+  function with audit logging, and repository editors receive the moderation controls the service
+  already allowed.
+- `change_password` mutated a possibly stale/detached ORM instance; it now reloads the user row
+  before verifying and writing the new hash, with a detached-user regression test.
+- The discussions page referenced `can_moderate` without importing it; the missing import was
+  added.
+- Document preview, museum media and repository settings detail paths were exercised by the E2E
+  probe and their wording/behaviour confirmed.
 
 ## 5. Actual current data state
 
@@ -145,9 +205,13 @@ after:  no demo data, no users, genuine-data paths untouched
 4. Search/classification/comparison/assistant are transparent lexical tools; they do not establish
    scientific truth, plagiarism, ownership or citation validity.
 5. Administrators can access private records for administration.
-6. No full browser E2E suite, load testing or penetration testing.
+6. No cross-browser automation, load testing or penetration testing. The UI-driven probe runs in
+   Streamlit's test harness, not a real browser; a live browser check was performed manually.
 7. SQLite is not a multi-server/high-concurrency database.
 8. User research content is unverified by design; provenance and review labels are workflow aids.
+9. The **65-check end-to-end probe is rigorous for the workflows it covers, but no finite test
+   suite can prove the absence of every possible defect**. Treat the build as complete and verified
+   for its documented local, single-machine scope.
 
 ## 7. Run and verify
 

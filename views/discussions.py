@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from components.cards import badge, empty_state, esc, page_header, section_title
 from components.sidebar import navigate
+from core.authentication import audit
 from core.permissions import can_moderate
 from core.utilities import format_date
 from database.connection import SessionLocal, session_scope
@@ -13,12 +14,15 @@ from database.models import DiscussionComment, Repository
 from services.collaboration_service import (
     accept_answer,
     add_comment,
+    can_manage_discussion,
+    can_moderate_discussion,
     can_view_discussion,
     create_discussion,
     get_discussion,
     list_discussions,
     moderate_comment,
     report_content,
+    set_discussion_locked,
     set_discussion_status,
 )
 
@@ -129,8 +133,9 @@ def _detail(user, discussion_id: int) -> None:
         repo = discussion.repository
         comments = sorted(discussion.comments, key=lambda comment: comment.created_at)
         accepted_id = next((comment.id for comment in comments if comment.is_accepted), None)
-        can_accept = bool(user and (discussion.author_id == user.id or can_moderate(user)))
-        can_moderate_thread = bool(user and can_moderate(user))
+        can_accept = bool(user and discussion.is_question and can_manage_discussion(session, user, discussion))
+        can_manage_thread = bool(user and can_manage_discussion(session, user, discussion))
+        can_moderate_thread = bool(user and can_moderate_discussion(session, user, discussion))
         st.markdown(
             f"""
             <div class="omni-page-head">
@@ -149,16 +154,16 @@ def _detail(user, discussion_id: int) -> None:
         )
         st.markdown(discussion.body or "")
         if discussion.is_question:
-            st.caption("The asker or a moderator may mark one reply as the accepted answer. An accepted "
-                       "answer is not automatically verified by OMNILOGY.")
+            st.caption("The asker, a repository editor or a moderator may mark one reply as the accepted "
+                       "answer. An accepted answer is not automatically verified by OMNILOGY.")
         section_title("Replies", f"{len(comments)} visible contributions")
         top_level = [c for c in comments if c.parent_id is None]
         for comment in top_level:
             _comment_block(comment, discussion, user, accepted_id, can_accept, can_moderate_thread, depth=0)
         if user is None:
             st.info("Sign in to reply, report content or mark an answer.")
-        elif discussion.is_locked and not can_moderate_thread:
-            st.caption("This discussion is locked. Moderators can still unlock it.")
+        elif discussion.is_locked:
+            st.caption("This discussion is locked. Moderators and repository editors can unlock it.")
         else:
             with st.form(f"reply_form_{discussion.id}"):
                 body = st.text_area("Your reply", height=110, key=f"reply_body_{discussion.id}")
@@ -170,15 +175,18 @@ def _detail(user, discussion_id: int) -> None:
                         st.rerun()
                     except Exception as exc:
                         st.error(str(exc))
-        if can_moderate_thread:
-            section_title("Moderation", "Administrator and moderator tools")
+        if can_manage_thread:
+            section_title("Moderation", "Author, repository editors and moderators")
             cols = st.columns(3)
             if cols[0].button("Lock discussion" if not discussion.is_locked else "Unlock discussion",
                              key=f"lock_discussion_{discussion.id}"):
                 try:
+                    new_locked = not discussion.is_locked
                     with session_scope() as session:
                         db_discussion = get_discussion(session, discussion.id)
-                        db_discussion.is_locked = not db_discussion.is_locked
+                        set_discussion_locked(session, db_discussion, user, new_locked)
+                    audit("discussion_locked" if new_locked else "discussion_unlocked",
+                          user_id=user.id, entity_type="discussion", entity_id=discussion.id)
                     st.rerun()
                 except Exception as exc:
                     st.error(str(exc))

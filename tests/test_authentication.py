@@ -52,8 +52,12 @@ def test_password_hashing_uses_bcrypt_and_verifies():
 
 
 def test_authenticate_accepts_username_or_email_and_rejects_bad_credentials(session, user):
+    assert user.last_login_at is None
     assert authenticate(session, user.username, PASSWORD).id == user.id
+    assert user.last_login_at is not None
+    first_login = user.last_login_at
     assert authenticate(session, user.email.upper(), PASSWORD).id == user.id
+    assert user.last_login_at >= first_login
     assert authenticate(session, user.username, "wrong password") is None
     assert authenticate(session, "missing_user", PASSWORD) is None
     user.is_active = False
@@ -86,4 +90,12 @@ def test_change_password_requires_current_password_and_confirmation(session, use
     change_password(session, user, PASSWORD, "N3w!Password#2026", "N3w!Password#2026")
     session.flush()
     assert authenticate(session, user.username, "N3w!Password#2026").id == user.id
+    assert authenticate(session, user.username, PASSWORD) is None
+
+
+def test_change_password_persists_when_user_object_is_detached(session, user):
+    session.expunge(user)
+    change_password(session, user, PASSWORD, "D3tached!Password#2026", "D3tached!Password#2026")
+    session.commit()
+    assert authenticate(session, user.username, "D3tached!Password#2026").id == user.id
     assert authenticate(session, user.username, PASSWORD) is None

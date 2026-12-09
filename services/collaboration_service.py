@@ -163,6 +163,26 @@ def can_view_discussion(session: Session, user: User | None, discussion: Discuss
     return True
 
 
+def can_manage_discussion(session: Session, user: User | None, discussion: Discussion) -> bool:
+    """Author, repository editor or moderator: status and lock controls."""
+    if user is None:
+        return False
+    allowed = user.id == discussion.author_id or can_moderate(user)
+    if discussion.repository is not None:
+        allowed = allowed or can_edit_repository(session, user, discussion.repository)
+    return bool(allowed)
+
+
+def can_moderate_discussion(session: Session, user: User | None, discussion: Discussion) -> bool:
+    """Repository editor or moderator: comment hiding and thread moderation."""
+    if user is None:
+        return False
+    allowed = can_moderate(user)
+    if discussion.repository is not None:
+        allowed = allowed or can_edit_repository(session, user, discussion.repository)
+    return bool(allowed)
+
+
 def get_discussion(session: Session, discussion_id: int) -> Discussion | None:
     return session.scalar(select(Discussion).options(
         selectinload(Discussion.author),
@@ -243,11 +263,8 @@ def add_comment(
 def accept_answer(session: Session, discussion: Discussion, comment: DiscussionComment, actor: User) -> None:
     if not discussion.is_question:
         raise ValidationError("Only research questions can accept an answer.")
-    can_accept = actor.id == discussion.author_id
-    if discussion.repository is not None:
-        can_accept = can_accept or can_edit_repository(session, actor, discussion.repository)
-    can_accept = can_accept or can_moderate(actor)
-    require(can_accept, "Only the question author, repository editor or a moderator can accept an answer.")
+    require(can_manage_discussion(session, actor, discussion),
+            "Only the question author, repository editor or a moderator can accept an answer.")
     if comment.discussion_id != discussion.id:
         raise ValidationError("This answer does not belong to the discussion.")
     for existing in discussion.comments:
@@ -261,22 +278,25 @@ def accept_answer(session: Session, discussion: Discussion, comment: DiscussionC
 
 
 def set_discussion_status(session: Session, discussion: Discussion, actor: User, status: str) -> None:
-    can_manage = actor.id == discussion.author_id or can_moderate(actor)
-    if discussion.repository is not None:
-        can_manage = can_manage or can_edit_repository(session, actor, discussion.repository)
-    require(can_manage, "You cannot change this discussion's status.")
+    require(can_manage_discussion(session, actor, discussion),
+            "You cannot change this discussion's status.")
     if status not in {"Open", "Answered", "Closed"}:
         raise ValidationError("Invalid discussion status.")
     discussion.status = status
     session.flush()
 
 
+def set_discussion_locked(session: Session, discussion: Discussion, actor: User, locked: bool) -> None:
+    require(can_manage_discussion(session, actor, discussion),
+            "You cannot lock or unlock this discussion.")
+    discussion.is_locked = bool(locked)
+    session.flush()
+
+
 def moderate_comment(session: Session, comment: DiscussionComment, actor: User, hide: bool) -> None:
     discussion = comment.discussion
-    can_manage = can_moderate(actor)
-    if discussion.repository is not None:
-        can_manage = can_manage or can_edit_repository(session, actor, discussion.repository)
-    require(can_manage, "Only repository editors or moderators can hide comments.")
+    require(can_moderate_discussion(session, actor, discussion),
+            "Only repository editors or moderators can hide comments.")
     comment.is_hidden = hide
     session.flush()
 

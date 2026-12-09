@@ -13,6 +13,7 @@ from core.authentication import create_first_administrator
 from database.connection import SessionLocal
 from database.initialization import init_db
 from services.demo_service import seed_demo_data
+from services.museum_service import add_attachment
 from database.models import Repository, ResearchContribution, MuseumObject, Discussion, Organization, User
 
 init_db()
@@ -32,6 +33,10 @@ with SessionLocal() as session:
     discussion_id = session.query(Discussion).first().id
     org_id = session.query(Organization).filter(Organization.is_demo.is_(True)).first().id
     demo_user = session.query(User).filter(User.username.like("demo_%")).first().username
+    obj = session.get(MuseumObject, object_id)
+    add_attachment(session, obj, admin, b"smoke-test attachment bytes",
+                   filename="smoke-attachment.txt", mime_type="text/plain")
+    session.commit()
 
 from streamlit.testing.v1 import AppTest
 
@@ -50,13 +55,20 @@ cases = [
     ("researcher", {"username": demo_user}),
     ("settings", {}),
 ]
+failures: list[str] = []
 for page, params in cases:
     at.query_params.clear()
     at.query_params["page"] = page
     for key, value in params.items():
         at.query_params[key] = value
-    at.run(timeout=120)
-    print(page, "exceptions:", [str(e.value) for e in at.exception][:3],
-          "errors:", [str(e.value) for e in at.error][:3])
+    at.run(timeout=180)
+    exceptions = [str(e.value) for e in at.exception]
+    errors = [str(e.value) for e in at.error]
+    if exceptions or errors:
+        failures.append(f"{page}: exceptions={exceptions[:3]} errors={errors[:3]}")
+    print(page, "exceptions:", exceptions[:3], "errors:", errors[:3])
 
 shutil.rmtree(temp_dir, ignore_errors=True)
+if failures:
+    raise SystemExit("DETAIL SMOKE FAILED\n" + "\n".join(failures))
+print("DETAIL SMOKE PASSED:", len(cases), "routes")

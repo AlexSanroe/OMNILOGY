@@ -145,8 +145,6 @@ def render_landing() -> None:
                 if st.form_submit_button("Sign in", type="primary", use_container_width=True):
                     with session_scope() as session:
                         user = authenticate(session, identity, password)
-                        if user:
-                            user.last_login_at = user.last_login_at
                     if user:
                         start_session(user)
                         audit("login", user_id=user.id, entity_type="user", entity_id=user.id)

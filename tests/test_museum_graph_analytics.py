@@ -6,6 +6,7 @@ import io
 import pytest
 from PIL import Image
 
+from core.validation import ValidationError
 from services.analytics_service import (
     domain_distribution,
     platform_health,
@@ -27,6 +28,7 @@ from services.museum_service import (
     list_collections,
     list_objects,
     object_image_bytes,
+    update_object,
 )
 from support import make_repository
 
@@ -65,6 +67,31 @@ def test_museum_object_image_attachment_and_permissions(session, user, other_use
     assert len(loaded.attachments) == 1
     assert list_objects(session, collection_id=collection.id)[0].id == obj.id
     assert list_collections(session)[0].id == collection.id
+    update_object(session, loaded, user, {
+        "title": "Updated Documented Object",
+        "description": "An updated factual description for the same non-existent teaching object.",
+        "rights": "CC BY 4.0",
+        "object_category": "Cultural Heritage Object",
+    })
+    assert loaded.title == "Updated Documented Object"
+    assert loaded.rights == "CC BY 4.0"
+    assert loaded.object_category == "Cultural Heritage Object"
+    with pytest.raises(PermissionError):
+        update_object(session, loaded, other_user, {"title": "Unauthorised edit"})
+
+
+def test_museum_object_update_validation(session, user):
+    collection = create_collection(session, user, name="Edit Validation Collection",
+                                   description="Collection used to validate object edits.")
+    obj = create_object(
+        session, collection, user, title="Editable Object",
+        description="A factual test description that is long enough for validation.",
+        object_category="Artifact",
+    )
+    with pytest.raises(ValidationError):
+        update_object(session, obj, user, {"object_category": "Invalid Category"})
+    with pytest.raises(ValidationError):
+        update_object(session, obj, user, {"title": "x"})
 
 
 def test_museum_object_validation(session, user):

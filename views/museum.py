@@ -20,6 +20,7 @@ from services.museum_service import (
     list_collections,
     list_objects,
     object_image_bytes,
+    update_object,
 )
 from sqlalchemy import select
 
@@ -276,8 +277,7 @@ def _detail(user, object_id: int) -> None:
             section_title("Additional media", "Scans, video and 3D files")
             for attachment in obj.attachments:
                 cols = st.columns([3, 1.2, 1])
-                cols[0].markdown(f"**{esc(attachment.original_filename)}**"
-                                 f"  \n{esc(attachment.description or '')}")
+                cols[0].markdown(f"**{esc(attachment.original_filename)}**")
                 cols[1].caption(human_size(attachment.size_bytes))
                 try:
                     data = read_file_bytes(attachment.relative_path, max_bytes=200 * 1024 * 1024)
@@ -288,6 +288,52 @@ def _detail(user, object_id: int) -> None:
                 except Exception:
                     cols[2].caption("File unavailable")
         if can_manage:
+            with SessionLocal() as session:
+                public_repos = list(session.scalars(select(Repository).where(
+                    Repository.visibility == "Public", Repository.publication_status == "Published",
+                    Repository.is_deleted.is_(False)).order_by(Repository.title).limit(250)).all())
+            repo_options = [0] + [repo.id for repo in public_repos]
+            repo_labels = {repo.id: repo.title for repo in public_repos}
+            with st.expander("Edit object record"):
+                with st.form(f"museum_edit_{obj.id}"):
+                    edit_title = st.text_input("Object / record name", value=obj.title)
+                    category_index = (MUSEUM_OBJECT_CATEGORIES.index(obj.object_category)
+                                      if obj.object_category in MUSEUM_OBJECT_CATEGORIES else 0)
+                    edit_category = st.selectbox("Object category", MUSEUM_OBJECT_CATEGORIES,
+                                                 index=category_index)
+                    edit_description = st.text_area("Factual description", value=obj.description, height=110)
+                    edit_context = st.text_area("Context and provenance notes", value=obj.context, height=90)
+                    ec1, ec2 = st.columns(2)
+                    edit_current_repo = ec1.text_input("Current repository", value=obj.current_repository)
+                    edit_location = ec2.text_input("Physical location", value=obj.physical_location)
+                    ec3, ec4 = st.columns(2)
+                    edit_creator = ec3.text_input("Creator / source", value=obj.creator_source)
+                    edit_dates = ec4.text_input("Date or provenance period", value=obj.date_provenance)
+                    edit_rights = st.text_input("Rights statement", value=obj.rights)
+                    edit_related = st.selectbox(
+                        "Source research repository", repo_options,
+                        index=repo_options.index(obj.related_repository_id)
+                        if obj.related_repository_id in repo_options else 0,
+                        format_func=lambda value: "Not linked" if value == 0
+                        else repo_labels.get(value, "Unavailable repository"),
+                    )
+                    if st.form_submit_button("Save object record", type="primary"):
+                        try:
+                            with session_scope() as session:
+                                db_obj = get_object(session, obj.id)
+                                update_object(session, db_obj, user, changes={
+                                    "title": edit_title, "object_category": edit_category,
+                                    "description": edit_description, "context": edit_context,
+                                    "current_repository": edit_current_repo,
+                                    "physical_location": edit_location,
+                                    "creator_source": edit_creator,
+                                    "date_provenance": edit_dates, "rights": edit_rights,
+                                    "related_repository_id": edit_related or None,
+                                })
+                            st.success("Object record updated.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc))
             with st.expander("＋ Attach additional media"):
                 with st.form(f"museum_attach_{obj.id}"):
                     upload = st.file_uploader("File", key=f"museum_attach_file_{obj.id}",

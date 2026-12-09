@@ -132,10 +132,15 @@ def authenticate(session: Session, identity: str, password: str) -> User | None:
 
 
 def change_password(session: Session, user: User, current_password: str, new_password: str, confirmation: str) -> None:
-    if not verify_password(current_password, user.password_hash):
+    db_user = session.get(User, user.id)
+    if db_user is None:
+        raise ValidationError("The account could not be found.")
+    if not verify_password(current_password, db_user.password_hash):
         raise ValidationError("The current password is incorrect.")
     validate_password(new_password, confirmation)
-    user.password_hash = hash_password(new_password)
+    db_user.password_hash = hash_password(new_password)
+    db_user.updated_at = utcnow()
+    session.flush()
 
 
 # ---------------------------------------------------------------------------

@@ -244,7 +244,7 @@ def _create_form(user) -> None:
                     subcategory="" if subcategory == "Choose later" else subcategory,
                     visibility=visibility, tags=[] if not tags_raw.strip() else tags_raw.split(","),
                     license=license_choice, location_name=location_name,
-                    latitude=latitude if latitude not in (0, None) or longitude is not None else None,
+                    latitude=latitude,
                     longitude=longitude,
                     organization_id=org_id or None,
                     publication_status="Published" if publish else "Draft",

@@ -13,6 +13,7 @@ from core.validation import ValidationError
 from services.repository_service import (
     add_collaborator,
     bookmark_status,
+    create_repository,
     delete_repository,
     fork_repository,
     get_repository,
@@ -24,6 +25,18 @@ from services.repository_service import (
     user_repositories,
 )
 from support import make_repository
+
+
+def test_equator_and_prime_meridian_coordinates_are_preserved(session, user):
+    repo = create_repository(
+        session, user, title="Zero Coordinate Research",
+        description="A repository documented at exactly zero latitude and longitude.",
+        domain="Archaeology", latitude=0.0, longitude=0.0,
+        location_name="Null Island reference point",
+    )
+    assert repo.latitude == 0.0
+    assert repo.longitude == 0.0
+    assert repo.location_name == "Null Island reference point"
 
 
 def test_private_draft_is_never_returned_by_public_discovery(session, user, other_user):
