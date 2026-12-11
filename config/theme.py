@@ -82,7 +82,9 @@ html, body, [class*="css"], .stApp, [data-testid="stAppViewContainer"] {{
 [data-testid="stSidebar"] {{
   background: linear-gradient(180deg, #111113 0%, #0D0D0F 100%);
   border-right: 1px solid var(--omni-border);
-  min-width: 286px;
+  /* Streamlit collapses the sidebar with max-width: 0; a fixed min-width
+     would keep the off-canvas sidebar's width reserved in the layout. */
+  min-width: 0;
 }}
 [data-testid="stSidebar"] > div:first-child {{ padding-top: .8rem; }}
 [data-testid="collapsedControl"] {{ color: var(--omni-text); }}
@@ -221,7 +223,6 @@ code {{ color:#F5B78C; background:#1D1D21; }}
   .omni-hero {{ padding:22px 18px; }}
   .omni-hero h1 {{ font-size:2rem; }}
   .omni-stat-value {{ font-size:1.7rem; }}
-  [data-testid="stSidebar"] {{ min-width:270px; }}
 }}
 </style>
 """
