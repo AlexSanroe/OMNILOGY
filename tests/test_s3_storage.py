@@ -33,6 +33,13 @@ _BACKEND_SETTINGS = (
 )
 
 
+def test_unit_tests_are_isolated_from_live_object_storage():
+    """A developer's .env must never point unit tests at real buckets."""
+    assert settings.storage_backend == "local"
+    assert settings.s3_upload_bucket == ""
+    assert settings.backup_s3_bucket == ""
+
+
 @pytest.fixture
 def s3_backend(monkeypatch):
     """Isolated moto server with the two configured private buckets."""
@@ -100,6 +107,8 @@ def test_s3_client_uses_supabase_compatible_configuration(s3_backend):
     assert client.meta.config.s3["addressing_style"] == "path"
     assert client.meta.config.request_checksum_calculation == "when_required"
     assert client.meta.config.response_checksum_validation == "when_required"
+    assert client.meta.config.connect_timeout == 10
+    assert client.meta.config.read_timeout == 300
     assert client.meta.endpoint_url == "https://s3.amazonaws.com"
 
 

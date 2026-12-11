@@ -166,7 +166,10 @@ class S3StorageBackend:
                 response_checksum_validation="when_required",
                 retries={"max_attempts": 3, "mode": "standard"},
                 connect_timeout=10,
-                read_timeout=60,
+                # Multi-megabyte uploads on slow or high-latency links can
+                # legitimately take several minutes; the 60 s boto default
+                # aborts them while the body is still being accepted.
+                read_timeout=300,
             ),
         )
         return self._client

@@ -9,6 +9,19 @@ from pathlib import Path
 _TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="omnology_tests_"))
 os.environ["OMNILOGY_DATA_DIR"] = str(_TEST_DATA_DIR)
 os.environ.setdefault("OMNILOGY_ENV", "test")
+# Unit tests must never inherit live object-storage settings from a developer's
+# .env. S3 behaviour is exercised explicitly through the moto-backed fixture,
+# and backup tests must not upload archives to a real bucket.
+os.environ["OMNILOGY_STORAGE_BACKEND"] = "local"
+for _s3_key in (
+    "OMNILOGY_S3_ENDPOINT_URL",
+    "OMNILOGY_S3_REGION",
+    "OMNILOGY_S3_ACCESS_KEY_ID",
+    "OMNILOGY_S3_SECRET_ACCESS_KEY",
+    "OMNILOGY_S3_UPLOAD_BUCKET",
+    "OMNILOGY_BACKUP_S3_BUCKET",
+):
+    os.environ[_s3_key] = ""
 
 import pytest
 
